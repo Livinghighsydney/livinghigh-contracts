@@ -25,8 +25,11 @@ These parts are **finished and tested, but hidden** until the user asks for them
 
 **Going live with this state**
 - [x] `requirements.txt` + Dockerfile complete (pyHanko, cryptography, Playwright + Chromium were missing) (2026-12-03)
-- [ ] Deploy backend to Railway (first), then push to `main` (Vercel deploys the frontend)
-- [ ] Copy the migrated templates, folders, content library and pictures into the live database (they are only in the dev database; leave out the "ZZ …" test templates)
+- [x] Deploy backend to Railway, all three modules off (2026-12-03)
+- [x] Test templates and test content blocks removed from the dev database (2026-12-03)
+- [x] Pictures copied to live storage (`backend/tools/pandadoc/copy_to_live.py --files`) (2026-12-03)
+- [ ] Website live on Vercel; make the GitHub repo private, then push to `main`
+- [ ] Right after the website: `copy_to_live.py --data` — copy the migrated templates, folders, content library and pictures into the live database (they are only in the dev database; leave out the "ZZ …" test templates)
 
 ---
 
