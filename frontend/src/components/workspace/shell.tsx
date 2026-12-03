@@ -32,6 +32,8 @@ import { templateApi } from "@/api/templates";
 import { contractApi } from "@/api/contracts";
 import { liveUpdates } from "@/api/live";
 import { LoginForm } from "./login-form";
+import { comingSoon, MODULE_INFO } from "@/api/modules";
+import { SoonBadge } from "./coming-soon";
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const path = useLocation().pathname;
   const navigate = useNavigate();
@@ -56,8 +58,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     liveUpdates.start();
     return () => liveUpdates.stop();
   }, [signedIn]);
-  // Public pages: sign-in and accepting a team invite.
-  if (path === "/login" || path.startsWith("/invite/")) return <>{children}</>;
+  // Public pages: sign-in, accepting a team invite, signing links (tenants/operators/viewers), verify page.
+  if (path === "/login" || path.startsWith("/invite/") || path.startsWith("/sign/") || path.startsWith("/verify/") || path.startsWith("/render/"))
+    return <>{children}</>;
   // Who is signed in is known only in the browser (HttpOnly cookie → /api/auth/me).
   // Server render and first client render both show the loader, so hydration matches.
   const auth = hydrated ? authApi.status() : "unknown";
@@ -69,7 +72,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       </FullScreenMessage>
     );
   if (auth === "signed-out") return <LoginForm />;
-  if (path.startsWith("/templates/") && path.endsWith("/edit")) return <>{children}</>;
+  if (((path.startsWith("/templates/") || path.startsWith("/content-library/")) && path.endsWith("/edit")) || (path.startsWith("/contracts/") && path.endsWith("/document"))) return <>{children}</>;
   const staffName = authApi.staffName();
   const me = authApi.user();
   const nav = [
@@ -124,6 +127,18 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </Link>
           ))}
         </nav>
+        {/* Finished but not switched on yet (backend setting MODULES — see ROADMAP "Coming soon modules"). */}
+        {comingSoon().length > 0 && (
+          <div className="nav-soon">
+            <p className="nav-label">Coming soon</p>
+            {comingSoon().map((m) => (
+              <div key={m} className="nav-link soon" title={MODULE_INFO[m].text} aria-disabled="true">
+                {MODULE_INFO[m].label}
+                <SoonBadge />
+              </div>
+            ))}
+          </div>
+        )}
         <div className="sidebar-bottom">
           <div className="workspace-note">
             <Building2 size={17} className="mb-2" />

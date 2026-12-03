@@ -13,13 +13,23 @@ async def create_template(
     created_by: str,
     pdf_bytes: bytes,
     filename: str,
+    engine: str = "own",
 ) -> Template:
-    # Give every page an explicit size so Documenso places field text exactly where staff put it
+    # Give every page an explicit size so field values land exactly where staff put them
     pdf_bytes = normalize_page_boxes(pdf_bytes)
 
     # Store PDF in Supabase so the field-placement UI can load it
-    storage_key = f"templates/{template_key}/original.pdf"
+    storage_key = storage.new_key(f"templates/{template_key}/original.pdf")
     await storage.upload(storage_key, pdf_bytes)
+
+    if engine == "own":
+        # Our own signing engine: nothing to create anywhere else.
+        template = await Template.create(
+            name=name, template_key=template_key, description=description,
+            pdf_storage_key=storage_key, engine="own", created_by=created_by,
+        )
+        live.templates_changed()
+        return template
 
     # Create template in Documenso with a placeholder Tenant recipient
     result = await documenso_client.create_template(name, pdf_bytes, filename)
@@ -75,6 +85,11 @@ async def save_template_fields(template_id: str, fields: list[dict]) -> Template
     template = await Template.get_or_none(id=template_id, is_active=True)
     if not template:
         raise ValueError("Template not found")
+    if template.engine == "own":
+        return await _save_own_fields(template, fields)
+    if any(f.get("recipient") == "operator" and not (f.get("staffFill") or f.get("dataKey")) for f in fields)             or any(f["type"] in ("ATTACHMENT", "PHOTO") or f.get("showIf") for f in fields):
+        raise ValueError("Operator boxes, attachments, live photos and “Show only if” need our own signing. "
+                         "Switch this template to our signing first.")
     if not template.documenso_template_id:
         raise ValueError("Template has no Documenso ID — re-upload the template")
     if not template.recipient_map:
@@ -99,6 +114,36 @@ async def save_template_fields(template_id: str, fields: list[dict]) -> Template
 
     template.fields_json = fields
     await template.save(update_fields=["fields_json", "updated_at"])
+    live.templates_changed()
+    return template
+
+
+def signature_problem(fields: list[dict]) -> str | None:
+    """No required boxes (user decision 2026-12-01): admins decide what each template needs."""
+    return None
+
+
+async def _save_own_fields(template: Template, fields: list[dict]) -> Template:
+    problem = signature_problem(fields)
+    if problem:
+        raise ValueError(problem)
+    for f in fields:
+        f.pop("documensoFieldId", None)
+    template.fields_json = fields
+    await template.save(update_fields=["fields_json", "updated_at"])
+    live.templates_changed()
+    return template
+
+
+async def set_engine(template_id: str, engine: str) -> Template:
+    """Switch one template between Documenso and our own signing (ROADMAP Phase 13: one at a time)."""
+    template = await Template.get_or_none(id=template_id, is_active=True)
+    if not template:
+        raise ValueError("Template not found")
+    if engine == "documenso" and not template.documenso_template_id:
+        raise ValueError("This template was never set up in Documenso.")
+    template.engine = engine
+    await template.save(update_fields=["engine", "updated_at"])
     live.templates_changed()
     return template
 

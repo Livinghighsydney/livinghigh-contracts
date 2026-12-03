@@ -1,7 +1,26 @@
 from decimal import Decimal
 from datetime import date, datetime
 from uuid import UUID
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+
+class RecipientIn(BaseModel):
+    """Someone on an own-engine contract. Operator = Living High manager, Tenant = occupant, Viewer = CC."""
+    role: Literal["operator", "tenant", "viewer"]
+    name: str = Field(min_length=1, max_length=255)
+    email: EmailStr
+
+
+class RecipientPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    email: EmailStr | None = None
+    require_code: bool | None = None
+
+
+class CopyLinkRequest(BaseModel):
+    skip_code: bool = False  # the person can't get our emails: open without the email code (logged)
 
 
 class CreateContractRequest(BaseModel):
@@ -18,6 +37,8 @@ class CreateContractRequest(BaseModel):
     created_by: str | None = None  # ignored — set from the signed-in user
     # Answers to the template's staff fields: {field id: "text" | number | ["checked", ...]}
     custom_values: dict[str, str | float | int | list[str] | None] = {}
+    # Own engine only. Empty = the signed-in staff member is the Operator, tenant_name/email is Tenant 1.
+    recipients: list[RecipientIn] = Field(default=[], max_length=20)
 
     @field_validator("weekly_rent", "bond_amount")
     @classmethod
@@ -46,6 +67,8 @@ class ContractSummary(BaseModel):
 
 
 class ContractDetail(ContractSummary):
+    engine: str = "documenso"
+    reference: str | None = None
     template_key: str
     template_version: str
     weekly_rent: Decimal | None

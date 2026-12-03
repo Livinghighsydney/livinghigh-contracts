@@ -63,14 +63,16 @@ export function fieldValue(field: TemplateField, c?: Partial<Contract>) {
 }
 export function metrics(contracts: Contract[], events: (id: string) => ContractEvent[]) {
   const sent = contracts.filter((c) => events(c.id).some((e) => e.type === "sent")).length;
-  const viewed = contracts.filter((c) => events(c.id).some((e) => e.type === "opened")).length;
+  // Own engine: an Operator (Living High) opening/signing isn't the tenant viewing/signing.
+  const tenantStep = (e: ContractEvent, type: string) => e.type === type && e.role !== "operator" && e.role !== "viewer";
+  const viewed = contracts.filter((c) => events(c.id).some((e) => tenantStep(e, "opened"))).length;
   const completed = contracts.filter((c) => isComplete(c.status)).length;
   const durations = contracts
     .filter((c) => isComplete(c.status))
     .flatMap((c) => {
       const timeline = events(c.id);
       const s = timeline.find((e) => e.type === "sent");
-      const end = timeline.find((e) => e.type === "signed");
+      const end = timeline.find((e) => e.type === "completed") ?? timeline.find((e) => tenantStep(e, "signed"));
       return s && end
         ? [(new Date(end.created_at).getTime() - new Date(s.created_at).getTime()) / 3600000]
         : [];

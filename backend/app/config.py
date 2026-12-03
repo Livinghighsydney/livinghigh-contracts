@@ -51,5 +51,21 @@ class Settings(BaseSettings):
     seed_admin_password: str = ""
     debug: bool = False
 
+    # Finished modules that are switched on; the rest show "Coming soon" (app/modules.py). "all" = everything.
+    modules: str = ""
+
+    # ---- Our own signing engine (replaces Documenso, ROADMAP Phase 13) ----
+    # Prefix for NEW files we write to Supabase. Local dev on the Neon dev branch uses "dev/" so test files
+    # never mix with production ones. Existing keys are read exactly as stored.
+    storage_prefix: str = ""
+    # Encrypts signing links at rest so staff can "Copy link". Falls back to a key derived from SESSION_SECRET.
+    link_secret: str = ""
+    signing_link_days: int = 30
+    # Seal certificate for the signed PDF (PKCS#12, base64) — made by generate_seal_cert.py. Never commit.
+    seal_p12_base64: str = ""
+    seal_p12_password: str = ""
+    # ID / photo uploads
+    max_upload_mb: int = 15
+
 
 settings = Settings()

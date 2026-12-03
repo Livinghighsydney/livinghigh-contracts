@@ -4,6 +4,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
+from app import modules
 from app.models.contract import Contract, ContractStatus
 from app.models.event import Event
 from app.models.file import ContractFile, FileKind
@@ -11,7 +12,8 @@ from app.models.recipient import Recipient
 from app.models.template import Template
 from app.models.user import User
 from app.schemas.contract import CreateContractRequest
-from app.services import documenso_client, email_service, live, storage, template_service
+from app.services import audit, documenso_client, email_service, live, storage, template_service
+from app.utils.reference import make_reference
 from app.utils.hashing import sha256_hex
 
 logger = logging.getLogger(__name__)
@@ -43,18 +45,40 @@ _archive_locks: dict[str, asyncio.Lock] = {}
 
 
 async def create_contract(data: CreateContractRequest, owner: User) -> Contract:
-    tmpl = await Template.get_or_none(template_key=data.template_key, is_active=True)
+    tmpl = await Template.get_or_none(template_key=data.template_key, is_active=True, archived_at__isnull=True)
     if not tmpl:
         raise ValueError("Choose a template that is ready to send.")
+    own = tmpl.engine == "own"
+    if own and not modules.is_on("own_signing"):
+        raise ValueError("Living High signing is coming soon — choose another template for now.")
     _check_required_details(data, tmpl.fields_json or [])
-    custom = clean_custom_values(tmpl.fields_json or [], data.custom_values)
+    # Own engine: the Operator can finish the agreement details in their link, so blanks are allowed here.
+    custom = clean_custom_values(tmpl.fields_json or [], data.custom_values, partial=own)
     # "created_by" always comes from the signed-in user, never from the browser.
     contract = await Contract.create(
-        **data.model_dump(exclude={"created_by", "custom_values"}),
+        **data.model_dump(exclude={"created_by", "custom_values", "recipients"}),
         custom_values=custom, created_by=owner.name, owner=owner, status=ContractStatus.DRAFT,
+        engine="own" if own else "documenso",
     )
-    await _log(contract, "contract.created", {"created_by": owner.name, "user_id": str(owner.id)})
+    contract.reference = await _unique_reference(contract)
+    await contract.save(update_fields=["reference"])
+    if own:
+        from app.services import signing_service
+        try:
+            await signing_service.setup_recipients(contract, owner, [p.model_dump() for p in data.recipients])
+        except ValueError:
+            await contract.delete()
+            raise
+    await _log(contract, "contract.created", {"user_id": str(owner.id), "engine": contract.engine}, actor=owner.name)
     return contract
+
+
+async def _unique_reference(contract: Contract) -> str:
+    """LH-<date>-<6 hex>; on the (rare) clash use more of the uuid."""
+    ref = make_reference(contract.id, contract.created_at)
+    if not await Contract.filter(reference=ref).exists():
+        return ref
+    return f"{ref[:-6]}{str(contract.id).replace('-', '')[:10].upper()}"
 
 
 async def send_contract(
@@ -236,7 +260,11 @@ async def send_queue_loop() -> None:
         await asyncio.sleep(30)
 
 
-async def cancel_contract(contract: Contract) -> Contract:
+async def cancel_contract(contract: Contract, actor: User | None = None) -> Contract:
+    if contract.engine == "own":
+        from app.services import signing_service
+        await signing_service.cancel(contract, actor)
+        return contract
     """Stop a sent contract: the signing link stops working in Documenso."""
     if contract.status == ContractStatus.QUEUED:
         # Not created in Documenso yet — just take it out of the queue.
@@ -278,19 +306,53 @@ _TIMELINE: dict[str, str] = {
     "document_opened": "opened",
     "document_signed": "signed",
     "document_completed": "completed",
+    # own signing engine (each has the person in "who")
+    "recipient.opened": "opened",
+    "recipient.code_verified": "code confirmed",
+    "recipient.staff_login": "opened from staff app",
+    "recipient.consented": "agreed to e-sign",
+    "recipient.attachment_added": "attachment added",
+    "recipient.photo_added": "photo added",
+    "recipient.signed": "signed",
+    "recipient.declined": "declined",
+    "contract.completed": "completed",
+    "link.copied": "link copied",
+    "recipient.code_turned_off": "email code turned off",
+    "recipient.email_changed": "email changed",
+    "recipient.added": "person added",
+    "recipient.removed": "person removed",
+    # editor templates (Manage settings)
+    "recipient.forwarded": "copy forwarded",
+    "recipient.reassigned": "signing passed on",
+    "recipient.suggested_edit": "edit suggested",
+    "contract.suggestion_resolved": "suggestion resolved",
+    "contract.approval_requested": "approval requested",
+    "contract.approved": "approved",
+    "contract.approval_rejected": "not approved",
 }
 _ONCE = {"opened", "signed", "completed"}  # Documenso can repeat these; show the first only
 
 
-def timeline(events: list[Event]) -> list[dict]:
+def timeline(events: list[Event], people: dict[str, dict] | None = None) -> list[dict]:
+    """Staff timeline. people = {recipient id: {name, role}} — resolved here, never stored in events."""
+    people = people or {}
     out: list[dict] = []
-    seen: set[str] = set()
+    seen: set[tuple] = set()
     for e in sorted(events, key=lambda e: e.created_at):
         label = _TIMELINE.get(e.type)
-        if not label or (label in _ONCE and label in seen):
+        person = people.get(str(e.recipient_id)) if e.recipient_id else None
+        key = (label, str(e.recipient_id or ""))
+        if not label or (label in _ONCE and key in seen):
             continue
-        seen.add(label)
-        out.append({"type": label, "created_at": e.created_at})
+        seen.add(key)
+        item = {"type": label, "created_at": e.created_at}
+        if person:
+            item.update(who=person["name"], role=person["role"])
+        if e.actor:
+            item["by"] = e.actor
+        if e.ip:  # own engine: shown under the step on the contract page (audit details)
+            item.update(ip=e.ip, device=e.device)
+        out.append(item)
     return out
 
 
@@ -299,13 +361,28 @@ async def overview(owner: User | None = None) -> list[dict]:
     q = Contract.all() if owner is None else Contract.filter(owner_id=owner.id)
     contracts = await q.order_by("-created_at")
     by_contract: dict[str, list[Event]] = {}
+    people: dict[str, list[Recipient]] = {}
     if contracts:
-        for e in await Event.filter(contract_id__in=[c.id for c in contracts]):
+        ids = [c.id for c in contracts]
+        for e in await Event.filter(contract_id__in=ids):
             by_contract.setdefault(str(e.contract_id), []).append(e)
-    return [contract_dict(c, by_contract.get(str(c.id), [])) for c in contracts]
+        for r in await Recipient.filter(contract_id__in=ids).order_by("role", "slot"):
+            people.setdefault(str(r.contract_id), []).append(r)
+    return [contract_dict(c, by_contract.get(str(c.id), []), people.get(str(c.id), [])) for c in contracts]
 
 
-def contract_dict(c: Contract, events: list[Event]) -> dict:
+def recipient_dict(r: Recipient) -> dict:
+    return {
+        "id": str(r.id), "role": r.role, "slot": r.slot, "name": r.name, "email": r.email, "status": r.status,
+        "role_id": r.role_id, "role_name": r.role_name, "sign_order": r.sign_order,
+        "opened_at": r.opened_at, "signed_at": r.signed_at, "declined_at": r.declined_at,
+        "require_code": r.require_code, "has_link": bool(r.token_enc),
+    }
+
+
+def contract_dict(c: Contract, events: list[Event], recipients: list[Recipient] | None = None) -> dict:
+    recipients = recipients or []
+    people = {str(r.id): {"name": r.name, "role": r.role} for r in recipients}
     return {
         "id": str(c.id),
         "template_key": c.template_key,
@@ -323,12 +400,33 @@ def contract_dict(c: Contract, events: list[Event]) -> dict:
         "created_by": c.created_by,
         "created_at": c.created_at,
         "updated_at": c.updated_at,
-        "events": timeline(events),
+        "events": timeline(events, people),
+        "engine": c.engine,
+        "reference": c.reference,
+        "completed_at": c.completed_at,
+        "recipients": [recipient_dict(r) for r in recipients] if c.engine == "own" else [],
+        # editor templates
+        "kind": "document" if c.doc else "pdf",
+        "title": c.title,
+        "template_id": str(c.template_id) if c.template_id else None,
+        "approval_status": c.approval_status, "approval_by": c.approval_by, "approval_note": c.approval_note,
+        "approval_required": bool(((c.doc or {}).get("page_settings") or {}).get("workflow", {}).get("approvalRequired")) if c.doc else False,
+        "suggestions": c.suggestions or [] if c.doc else [],
+        "variables": c.variables or {} if c.doc else {},
+        "sent_at": c.sent_at,
     }
 
 
 async def resend_email(contract: Contract) -> str:
     """Send the right email again: the signing link (not yet signed) or the signed copy."""
+    if contract.engine == "own" and contract.status in (ContractStatus.SENT, ContractStatus.VIEWED):
+        from app.services import signing_service
+        pending = await Recipient.filter(contract=contract, status__in=["sent", "opened"])
+        if not pending:
+            raise ValueError("Nobody is waiting for a link right now.")
+        for r in pending:
+            await signing_service._email(contract, r, resent=True)
+        return "signing_request"
     if contract.status in (ContractStatus.SENT, ContractStatus.VIEWED):
         recipient = await Recipient.filter(contract=contract, role="tenant").first()
         if not recipient or not recipient.signing_url:
@@ -379,6 +477,11 @@ async def handle_webhook(event_type: str, payload: dict) -> str | None:
 
 async def archive_and_notify(contract_id: str) -> None:
     """Store the signed PDF + certificate in our storage, then email the signed copy. Safe to repeat."""
+    contract = await Contract.get_or_none(id=contract_id)
+    if contract and contract.engine == "own":
+        from app.services import finalise_service
+        await finalise_service.finalise(contract_id)
+        return
     lock = _archive_locks.setdefault(contract_id, asyncio.Lock())
     async with lock:
         contract = await Contract.get_or_none(id=contract_id)
@@ -449,26 +552,43 @@ async def ensure_audit_log(contract: Contract) -> ContractFile | None:
 
 
 async def _store(contract: Contract, kind: FileKind, name: str, data: bytes) -> None:
-    key = f"contracts/{contract.id}/{name}"
+    key = storage.new_key(f"contracts/{contract.id}/{name}")
     await storage.upload(key, data)
     await ContractFile.create(contract=contract, kind=kind, storage_key=key, sha256=sha256_hex(data))
 
 
 def document_title(contract: Contract) -> str:
-    """What the tenant sees (emails, signing page, file name). Template names are internal, never shown."""
+    """What the tenant sees (emails, signing page, file name). PDF-template names are internal, never shown;
+    editor templates use the document name staff gave it on New Contract."""
+    if contract.doc and contract.title:
+        return contract.title
     return f"Living High Agreement – {contract.tenant_name.strip()}"
 
 
 async def _send_completed_copy(contract: Contract, signed_pdf: bytes) -> None:
     title = document_title(contract)
     safe = re.sub(r"[^A-Za-z0-9 _-]", "", title.replace("–", "-")).strip() or "agreement"
-    await email_service.send_completed_copy(
-        to_email=contract.tenant_email,
-        to_name=contract.tenant_name,
-        document_title=title,
-        signed_pdf=signed_pdf,
-        filename=f"{safe} (signed).pdf",
-    )
+    if contract.engine == "own":
+        # Everyone on the agreement gets the signed copy: operators, tenants and viewers (CC).
+        people = await Recipient.filter(contract=contract).exclude(status="declined").order_by("role", "slot")
+    else:
+        people = [Recipient(name=contract.tenant_name, email=contract.tenant_email)]
+    attach = True
+    if contract.doc:
+        from app.services import doc_contract_service
+        attach = bool(doc_contract_service.workflow(contract).get("attachPdf", True))
+    for r in people:
+        if not attach and contract.engine == "own":
+            # Manage → "Attach a PDF to email" off: a link to download the signed copy instead (still always sent).
+            from app.services import signing_service
+            token = signing_service.current_token(r) or await signing_service._issue_token(r)
+            await email_service.send_completed_link(to_email=r.email, to_name=r.name, document_title=title,
+                                                    link=signing_service.link_for(token))
+            continue
+        await email_service.send_completed_copy(
+            to_email=r.email, to_name=r.name, document_title=title, signed_pdf=signed_pdf,
+            filename=f"{safe} (signed).pdf",
+        )
 
 
 def _build_recipient(contract: Contract, recipient_map: dict) -> dict:
@@ -540,8 +660,9 @@ def tick_groups(template_fields: list[dict]) -> dict[str, dict]:
     return groups
 
 
-def clean_custom_values(template_fields: list[dict], raw: dict) -> dict:
-    """Validate staff answers against the template's staff fields. Unknown keys are dropped."""
+def clean_custom_values(template_fields: list[dict], raw: dict, partial: bool = False) -> dict:
+    """Validate staff answers against the template's staff fields. Unknown keys are dropped.
+    partial=True (operator autosave): empty required answers are allowed for now."""
     out: dict = {}
     # Staff tick boxes over printed boxes: one answer per question, keyed "group:<question>".
     for question, g in tick_groups(template_fields).items():
@@ -555,7 +676,7 @@ def clean_custom_values(template_fields: list[dict], raw: dict) -> dict:
         else:
             text = (value or "").strip() if isinstance(value, str) else ""
             if not text:
-                if g["required"]:
+                if g["required"] and not partial:
                     raise ValueError(f"Choose an answer for “{question}”.")
                 continue
             if text not in g["options"]:
@@ -575,7 +696,7 @@ def clean_custom_values(template_fields: list[dict], raw: dict) -> dict:
             continue
         text = "" if value is None else str(value).strip()
         if not text:
-            if f.get("required", True):
+            if f.get("required", True) and not partial:
                 raise ValueError(f"Fill in “{label}”.")
             continue
         if f.get("dateInput") and not re.fullmatch(r"\d{2}/\d{2}/\d{4}", text):
@@ -633,7 +754,7 @@ def _notify(contract: Contract) -> None:
     live.contract_changed(str(contract.id), str(contract.owner_id) if contract.owner_id else None, contract.status.value)
 
 
-async def _log(contract: Contract, event_type: str, payload: dict) -> None:
-    await Event.create(contract=contract, type=event_type, payload=payload)
+async def _log(contract: Contract, event_type: str, payload: dict, actor: str | None = None) -> None:
+    await audit.log(contract.id, event_type, payload, actor=actor)
     # Every change to a contract is logged here — tell connected staff browsers straight away.
     _notify(contract)

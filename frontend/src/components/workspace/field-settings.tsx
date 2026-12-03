@@ -38,9 +38,10 @@ function supports(f: TemplateField) {
       minMax: false, options: false, defaultOption: false, direction: false,
     };
   return {
-    placeholder: !data && !f.staffFill && ["TEXT", "NUMBER", "NAME", "EMAIL", "DROPDOWN"].includes(t),
+    // Operator and Tenant boxes alike: the hint shows on New Contract and on the signing page
+    placeholder: !data && !f.dateInput && ["TEXT", "NUMBER", "NAME", "EMAIL", "DROPDOWN"].includes(t),
     required: !data && t !== "SIGNATURE" && !(f.staffFill && t === "CHECKBOX") && !f.linkTo, // staff may tick none
-    fontSize: t !== "SIGNATURE",
+    fontSize: !["SIGNATURE", "INITIALS", "ATTACHMENT", "PHOTO"].includes(t),
     textAlign: data || ["TEXT", "NUMBER", "NAME", "EMAIL", "DATE", "INITIALS"].includes(t),
     characterLimit: !data && t === "TEXT",
     minMax: t === "NUMBER",
@@ -279,8 +280,15 @@ export function FieldSettings({
       {s.placeholder && (
         <label className="field">
           Placeholder
-          <small>Grey hint shown in the empty box</small>
-          <input value={f.placeholder ?? ""} maxLength={100} onChange={(e) => set({ placeholder: e.target.value })} />
+          <small>
+            Grey hint in the empty box{f.staffFill ? " on New Contract and in the Operator’s link" : " on the signing page"} — e.g. “$350 per week”
+          </small>
+          <input
+            value={f.placeholder ?? ""}
+            maxLength={100}
+            placeholder="e.g. $350 per week"
+            onChange={(e) => set({ placeholder: e.target.value })}
+          />
         </label>
       )}
 
@@ -371,7 +379,11 @@ export function FieldSettings({
           <span>
             <span className="font-medium">Required</span>
             <span className="block text-muted-foreground">
-              {f.staffFill ? "Staff must answer this when creating a contract" : "The tenant must complete this to sign"}
+              {f.staffFill
+                ? "Must be answered before the Operator can sign"
+                : field.recipient === "operator"
+                  ? "The Operator must complete this to sign"
+                  : "The tenant must complete this to sign"}
             </span>
           </span>
           <input
@@ -384,6 +396,56 @@ export function FieldSettings({
       )}
       {field.type === "SIGNATURE" && (
         <p className="text-[11px] text-muted-foreground">Signature boxes are always required.</p>
+      )}
+      {field.type === "ATTACHMENT" && (
+        <label className="field">
+          How many files
+          <small>e.g. 2 for the front and back of an ID</small>
+          <select value={field.maxFiles ?? 1} onChange={(e) => onChange({ maxFiles: Number(e.target.value) })}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {field.type === "PHOTO" && (
+        <p className="text-[11px] text-muted-foreground">
+          The camera opens on the signer’s phone; the photo is printed in this box and listed on the certificate.
+        </p>
+      )}
+      {field.type === "ATTACHMENT" && (
+        <p className="text-[11px] text-muted-foreground">
+          PDF or photo (JPG, PNG, HEIC). Stored privately; the agreement shows “Attached: file name”.
+        </p>
+      )}
+      {field.type === "TEXT" && !field.staffFill && !field.dataKey && !field.tickOnly && (
+        <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-xs">
+          <span>
+            <span className="font-medium">Date picker</span>
+            <span className="block text-muted-foreground">e.g. date of birth — printed as dd/mm/yyyy</span>
+          </span>
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-primary"
+            checked={Boolean(field.dateInput)}
+            onChange={(e) => onChange({ dateInput: e.target.checked })}
+          />
+        </label>
+      )}
+      {!field.staffFill && !field.dataKey && <ShowIfSetting field={field} siblings={siblings ?? []} onChange={onChange} />}
+      {!field.tickOnly && !["SIGNATURE", "INITIALS", "PHOTO"].includes(field.type) && (
+        <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-xs">
+          <span>
+            <span className="font-medium">Cover what’s printed underneath</span>
+            <span className="block text-muted-foreground">White background behind the answer — hides old text on the PDF</span>
+          </span>
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-primary"
+            checked={Boolean(field.whiteout)}
+            onChange={(e) => onChange({ whiteout: e.target.checked })}
+          />
+        </label>
       )}
       {field.staffFill && !field.tickOnly && (
         <StaffExtras field={field} onChange={onChange} siblings={siblings ?? []} />
@@ -410,10 +472,13 @@ function Segmented({
   value,
   options,
   onChange,
+  tones,
 }: {
   value: string;
   options: [string, string][];
   onChange: (v: string) => void;
+  /** Optional colour per option when selected (e.g. Tenant violet, Operator orange). */
+  tones?: Record<string, string> | undefined;
 }) {
   return (
     <div className="flex rounded-md border border-border p-0.5">
@@ -424,7 +489,7 @@ function Segmented({
           aria-pressed={value === v}
           onClick={() => onChange(v)}
           className={`flex-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-            value === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
+            value === v ? (tones?.[v] ?? "bg-primary text-primary-foreground") : "text-muted-foreground hover:bg-muted"
           }`}
         >
           {label}
@@ -687,28 +752,52 @@ function OptionsEditor({ field, onChange }: { field: TemplateField; onChange: (p
 
 const SWITCHABLE = ["TEXT", "NUMBER", "DROPDOWN", "RADIO", "CHECKBOX"];
 
-/** Switch a placed field between "Tenant fills in" and "Staff fill in before sending". */
+export type FieldRole = "tenant" | "operator";
+/** Who fills a box: the operator (Living High) or the tenant. */
+export const fieldRole = (f: TemplateField): FieldRole =>
+  f.dataKey || f.staffFill || f.recipient === "operator" ? "operator" : "tenant";
+
+/** Changes that move a box to another person (any box type, like PandaDoc roles).
+ *  Operator answers (text, dropdown, choices, tick boxes) are "details": staff can pre-fill them on
+ *  New Contract and the Operator can finish them in their link. Signature / date / name / uploads
+ *  just belong to the Operator. */
+export function rolePatch(f: TemplateField, role: FieldRole): Partial<TemplateField> {
+  if (role === "operator") {
+    if (SWITCHABLE.includes(f.type))
+      return {
+        staffFill: true,
+        recipient: "operator",
+        showIf: null,
+        ...(f.tickOnly ? { group: f.group ?? "", optionLabel: f.optionLabel ?? "", groupMode: f.groupMode ?? "one" } : {}),
+      };
+    return { staffFill: false, recipient: "operator", showIf: null };
+  }
+  return { staffFill: false, recipient: "tenant", linkTo: null, tenantEditable: false, showIf: null };
+}
+
+/** Switch who fills a placed box. Own signing: every box type. Documenso templates: only staff-able boxes. */
 export function FilledBySwitch({
   field,
   onChange,
+  own = false,
 }: {
   field: TemplateField;
   onChange: (patch: Partial<TemplateField>) => void;
+  own?: boolean;
 }) {
-  if (field.dataKey || !SWITCHABLE.includes(field.type)) return null;
+  if (field.dataKey || (!own && !SWITCHABLE.includes(field.type))) return null;
   return (
     <div className="field mb-4">
-      Filled by
+      {own ? "Who fills this box" : "Filled by"}
       <div className="mt-1">
         <Segmented
-          value={field.staffFill ? "staff" : "tenant"}
-          options={[["tenant", "Tenant"], ["staff", "Staff (before sending)"]]}
+          value={own ? fieldRole(field) : field.staffFill ? "operator" : "tenant"}
+          tones={{ tenant: "bg-tenant text-white", operator: "bg-operator text-white" }}
+          options={[["tenant", "Tenant"], ["operator", own ? "Living High (Operator)" : "Staff (before sending)"]]}
           onChange={(v) =>
-            onChange(
-              v === "staff"
-                ? { staffFill: true, ...(field.tickOnly ? { group: field.group ?? "", optionLabel: field.optionLabel ?? "", groupMode: field.groupMode ?? "one" } : {}) }
-                : { staffFill: false, linkTo: null, tenantEditable: false },
-            )
+            onChange(own ? rolePatch(field, v as FieldRole) : v === "operator"
+              ? { staffFill: true, ...(field.tickOnly ? { group: field.group ?? "", optionLabel: field.optionLabel ?? "", groupMode: field.groupMode ?? "one" } : {}) }
+              : { staffFill: false, linkTo: null, tenantEditable: false })
           }
         />
       </div>
@@ -781,6 +870,69 @@ function StaffExtras({
         />
       </label>
       <p className="text-[11px] text-muted-foreground">Staff answer this on the New Contract form.</p>
+    </div>
+  );
+}
+
+/** "Show only if" — e.g. show "Govt support?" only when "Citizen or PR?" is Yes. */
+function ShowIfSetting({
+  field,
+  siblings,
+  onChange,
+}: {
+  field: TemplateField;
+  siblings: TemplateField[];
+  onChange: (patch: Partial<TemplateField>) => void;
+}) {
+  const who = field.recipient === "operator" ? "operator" : "tenant";
+  const targets = siblings.filter(
+    (s) =>
+      s.id !== field.id &&
+      !s.staffFill &&
+      !s.dataKey &&
+      !s.tickOnly &&
+      (s.recipient === "operator" ? "operator" : "tenant") === who &&
+      ["RADIO", "DROPDOWN", "CHECKBOX"].includes(s.type) &&
+      (settingsOf(s).options ?? []).length > 0,
+  );
+  if (!targets.length && !field.showIf) return null;
+  const target = siblings.find((s) => s.id === field.showIf?.field);
+  const opts = target ? (settingsOf(target).options ?? []).filter(Boolean) : [];
+  return (
+    <div className="field">
+      Show only if
+      <small>Hidden boxes aren’t required and aren’t printed</small>
+      <div className="grid grid-cols-2 gap-2">
+        <select
+          aria-label="Show only if this question"
+          value={field.showIf?.field ?? ""}
+          onChange={(e) => {
+            const t = siblings.find((s) => s.id === e.target.value);
+            const first = t ? (settingsOf(t).options ?? []).find(Boolean) : undefined;
+            onChange({ showIf: t && first ? { field: t.id, equals: first } : null });
+          }}
+        >
+          <option value="">Always show</option>
+          {targets.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label} (p{t.page})
+            </option>
+          ))}
+        </select>
+        {field.showIf && (
+          <select
+            aria-label="has this answer"
+            value={field.showIf.equals}
+            onChange={(e) => onChange({ showIf: { field: field.showIf!.field, equals: e.target.value } })}
+          >
+            {opts.map((o) => (
+              <option key={o} value={o}>
+                is “{o}”
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
     </div>
   );
 }

@@ -37,7 +37,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error("Can’t reach the server. Check your connection and try again.");
   }
-  if (res.status === 401 && !path.startsWith("/api/auth/")) onUnauthorized();
+  // Signing links and the verify page are public: their 401 means "confirm your email code", not "staff sign in".
+  const isPublic = path.startsWith("/api/auth/") || path.startsWith("/api/sign/") || path.startsWith("/api/verify/");
+  if (res.status === 401 && !isPublic) onUnauthorized();
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new Error(errorMessage(body, res.status));
@@ -55,6 +57,12 @@ export const http = {
       body: JSON.stringify(body ?? {}),
     }),
   postForm: <T>(path: string, form: FormData) => request<T>(path, { method: "POST", body: form }),
+  put: <T>(path: string, body?: unknown) =>
+    request<T>(path, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    }),
   patch: <T>(path: string, body?: unknown) =>
     request<T>(path, {
       method: "PATCH",

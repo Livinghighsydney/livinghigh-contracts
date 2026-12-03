@@ -17,7 +17,12 @@ import { Route as TeamRouteImport } from './routes/team'
 import { Route as TemplatesRouteImport } from './routes/templates'
 import { Route as ContractsIdRouteImport } from './routes/contracts.$id'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
+import { Route as RenderIdRouteImport } from './routes/render.$id'
+import { Route as SignTokenRouteImport } from './routes/sign.$token'
 import { Route as TemplatesIndexRouteImport } from './routes/templates.index'
+import { Route as VerifyReferenceRouteImport } from './routes/verify.$reference'
+import { Route as ContentLibraryIdEditRouteImport } from './routes/content-library.$id.edit'
+import { Route as ContractsIdDocumentRouteImport } from './routes/contracts_.$id.document'
 import { Route as TemplatesIdEditRouteImport } from './routes/templates.$id.edit'
 
 const IndexRoute = IndexRouteImport.update({
@@ -60,10 +65,35 @@ const InviteTokenRoute = InviteTokenRouteImport.update({
   path: '/invite/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RenderIdRoute = RenderIdRouteImport.update({
+  id: '/render/$id',
+  path: '/render/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignTokenRoute = SignTokenRouteImport.update({
+  id: '/sign/$token',
+  path: '/sign/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TemplatesIndexRoute = TemplatesIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => TemplatesRoute,
+} as any)
+const VerifyReferenceRoute = VerifyReferenceRouteImport.update({
+  id: '/verify/$reference',
+  path: '/verify/$reference',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ContentLibraryIdEditRoute = ContentLibraryIdEditRouteImport.update({
+  id: '/content-library/$id/edit',
+  path: '/content-library/$id/edit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ContractsIdDocumentRoute = ContractsIdDocumentRouteImport.update({
+  id: '/contracts_/$id/document',
+  path: '/contracts/$id/document',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const TemplatesIdEditRoute = TemplatesIdEditRouteImport.update({
   id: '/$id/edit',
@@ -80,7 +110,12 @@ export interface FileRoutesByFullPath {
   '/templates': typeof TemplatesRouteWithChildren
   '/contracts/$id': typeof ContractsIdRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/render/$id': typeof RenderIdRoute
+  '/sign/$token': typeof SignTokenRoute
+  '/verify/$reference': typeof VerifyReferenceRoute
   '/templates/': typeof TemplatesIndexRoute
+  '/content-library/$id/edit': typeof ContentLibraryIdEditRoute
+  '/contracts/$id/document': typeof ContractsIdDocumentRoute
   '/templates/$id/edit': typeof TemplatesIdEditRoute
 }
 export interface FileRoutesByTo {
@@ -91,7 +126,12 @@ export interface FileRoutesByTo {
   '/team': typeof TeamRoute
   '/contracts/$id': typeof ContractsIdRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/render/$id': typeof RenderIdRoute
+  '/sign/$token': typeof SignTokenRoute
+  '/verify/$reference': typeof VerifyReferenceRoute
   '/templates': typeof TemplatesIndexRoute
+  '/content-library/$id/edit': typeof ContentLibraryIdEditRoute
+  '/contracts/$id/document': typeof ContractsIdDocumentRoute
   '/templates/$id/edit': typeof TemplatesIdEditRoute
 }
 export interface FileRoutesById {
@@ -104,7 +144,12 @@ export interface FileRoutesById {
   '/templates': typeof TemplatesRouteWithChildren
   '/contracts/$id': typeof ContractsIdRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/render/$id': typeof RenderIdRoute
+  '/sign/$token': typeof SignTokenRoute
+  '/verify/$reference': typeof VerifyReferenceRoute
   '/templates/': typeof TemplatesIndexRoute
+  '/content-library/$id/edit': typeof ContentLibraryIdEditRoute
+  '/contracts_/$id/document': typeof ContractsIdDocumentRoute
   '/templates/$id/edit': typeof TemplatesIdEditRoute
 }
 export interface FileRouteTypes {
@@ -118,7 +163,12 @@ export interface FileRouteTypes {
     | '/templates'
     | '/contracts/$id'
     | '/invite/$token'
+    | '/render/$id'
+    | '/sign/$token'
+    | '/verify/$reference'
     | '/templates/'
+    | '/content-library/$id/edit'
+    | '/contracts/$id/document'
     | '/templates/$id/edit'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -129,7 +179,12 @@ export interface FileRouteTypes {
     | '/team'
     | '/contracts/$id'
     | '/invite/$token'
+    | '/render/$id'
+    | '/sign/$token'
+    | '/verify/$reference'
     | '/templates'
+    | '/content-library/$id/edit'
+    | '/contracts/$id/document'
     | '/templates/$id/edit'
   id:
     | '__root__'
@@ -141,7 +196,12 @@ export interface FileRouteTypes {
     | '/templates'
     | '/contracts/$id'
     | '/invite/$token'
+    | '/render/$id'
+    | '/sign/$token'
+    | '/verify/$reference'
     | '/templates/'
+    | '/content-library/$id/edit'
+    | '/contracts_/$id/document'
     | '/templates/$id/edit'
   fileRoutesById: FileRoutesById
 }
@@ -154,6 +214,11 @@ export interface RootRouteChildren {
   TemplatesRoute: typeof TemplatesRouteWithChildren
   ContractsIdRoute: typeof ContractsIdRoute
   InviteTokenRoute: typeof InviteTokenRoute
+  RenderIdRoute: typeof RenderIdRoute
+  SignTokenRoute: typeof SignTokenRoute
+  VerifyReferenceRoute: typeof VerifyReferenceRoute
+  ContentLibraryIdEditRoute: typeof ContentLibraryIdEditRoute
+  ContractsIdDocumentRoute: typeof ContractsIdDocumentRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -214,12 +279,47 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/render/$id': {
+      id: '/render/$id'
+      path: '/render/$id'
+      fullPath: '/render/$id'
+      preLoaderRoute: typeof RenderIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign/$token': {
+      id: '/sign/$token'
+      path: '/sign/$token'
+      fullPath: '/sign/$token'
+      preLoaderRoute: typeof SignTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/templates/': {
       id: '/templates/'
       path: '/'
       fullPath: '/templates/'
       preLoaderRoute: typeof TemplatesIndexRouteImport
       parentRoute: typeof TemplatesRoute
+    }
+    '/verify/$reference': {
+      id: '/verify/$reference'
+      path: '/verify/$reference'
+      fullPath: '/verify/$reference'
+      preLoaderRoute: typeof VerifyReferenceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/content-library/$id/edit': {
+      id: '/content-library/$id/edit'
+      path: '/content-library/$id/edit'
+      fullPath: '/content-library/$id/edit'
+      preLoaderRoute: typeof ContentLibraryIdEditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/contracts_/$id/document': {
+      id: '/contracts_/$id/document'
+      path: '/contracts/$id/document'
+      fullPath: '/contracts/$id/document'
+      preLoaderRoute: typeof ContractsIdDocumentRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/templates/$id/edit': {
       id: '/templates/$id/edit'
@@ -254,6 +354,11 @@ const rootRouteChildren: RootRouteChildren = {
   TemplatesRoute: TemplatesRouteWithChildren,
   ContractsIdRoute: ContractsIdRoute,
   InviteTokenRoute: InviteTokenRoute,
+  RenderIdRoute: RenderIdRoute,
+  SignTokenRoute: SignTokenRoute,
+  VerifyReferenceRoute: VerifyReferenceRoute,
+  ContentLibraryIdEditRoute: ContentLibraryIdEditRoute,
+  ContractsIdDocumentRoute: ContractsIdDocumentRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -16,29 +16,63 @@ export interface Contract {
   custom_values?: Record<string, string | string[]>;
   /** Queued (Documenso rate limit): when the app will try to send it. */
   next_send_at?: string | null;
+  /** "own" = our signing engine; "documenso" = older contracts. */
+  engine?: "own" | "documenso";
+  /** Document ID, e.g. LH-20261130-6F2A9C (own engine). */
+  reference?: string | null;
+  completed_at?: string | null;
+  /** People on the agreement (own engine). */
+  recipients?: Recipient[];
+  /** Editor templates: "document" — the contract keeps its own copy of the document. */
+  kind?: "pdf" | "document";
+  title?: string | null;
+  template_id?: string | null;
+  approval_status?: "pending" | "approved" | "rejected" | null;
+  approval_required?: boolean;
+  approval_by?: string | null;
+  approval_note?: string | null;
+  suggestions?: { id: string; by: string; text: string; quote: string; at: string; resolved_by: string | null; resolved_at: string | null }[];
+  variables?: Record<string, string>;
+  sent_at?: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
 }
+export type RecipientRole = "operator" | "tenant" | "viewer";
+export interface Recipient {
+  id: string;
+  role: RecipientRole;
+  slot: number;
+  name: string;
+  email: string;
+  /** waiting (not their turn) | sent | opened | signed | declined | viewer */
+  status: "waiting" | "sent" | "opened" | "signed" | "declined" | "viewer";
+  opened_at?: string | null;
+  signed_at?: string | null;
+  declined_at?: string | null;
+  require_code: boolean;
+  has_link: boolean;
+  /** Editor templates: the template role this person plays. */
+  role_id?: string | null;
+  role_name?: string | null;
+  sign_order?: number;
+}
 export interface ContractEvent {
-  type:
-    | "created"
-    | "sent"
-    | "email sent"
-    | "opened"
-    | "signed"
-    | "completed"
-    | "signed copy emailed"
-    | "email failed"
-    | "cancelled"
-    | "queued"
-    | "send failed";
+  /** created, sent, email sent, opened, signed, completed, link copied, agreed to e-sign … */
+  type: string;
   created_at: string;
+  /** Own engine: the person it's about, their role, the staff member who did it, where from. */
+  who?: string;
+  role?: RecipientRole;
+  by?: string;
+  ip?: string;
+  device?: string;
 }
 // The backend also supports NUMBER / CHECKBOX / RADIO / DROPDOWN (set up with the earlier editor).
 export type FieldType =
   | "SIGNATURE" | "INITIALS" | "DATE" | "NAME" | "EMAIL" | "TEXT"
-  | "NUMBER" | "CHECKBOX" | "RADIO" | "DROPDOWN";
+  | "NUMBER" | "CHECKBOX" | "RADIO" | "DROPDOWN"
+  | "ATTACHMENT" | "PHOTO";
 export type DataKey =
   | "tenant_name"
   | "tenant_email"
@@ -75,6 +109,14 @@ export interface TemplateField {
   linkTo?: string | null;
   /** Staff field: prefilled, but the tenant may change it when signing. */
   tenantEditable?: boolean;
+  /** Own engine: who fills a non-staff box — the tenant or the operator (Living High). */
+  recipient?: "tenant" | "operator";
+  /** Show this box only when another box (same person) has this answer. */
+  showIf?: { field: string; equals: string } | null;
+  /** Attachment: how many files (e.g. ID front + back). */
+  maxFiles?: number | null;
+  /** White background behind the answer — hides old text printed on the PDF. */
+  whiteout?: boolean;
   label: string;
   // Extra settings kept from the backend (required, options, fontSize…) pass through untouched.
   [extra: string]: unknown;
@@ -86,7 +128,15 @@ export interface Template {
   description: string;
   field_count: number;
   status: "needs fields" | "ready";
+  /** "own" = our signing engine; "documenso" = set up in Documenso (older templates). */
+  engine: "own" | "documenso";
+  /** "pdf" = uploaded PDF with boxes on top · "document" = built in our editor. */
+  kind: "pdf" | "document";
+  folderId: string | null;
+  archivedAt: string | null;
+  created_by: string;
   created_at: string;
+  updated_at: string;
   pdfUrl?: string;
   fields: TemplateField[];
 }

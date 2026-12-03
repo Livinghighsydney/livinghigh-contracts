@@ -319,7 +319,13 @@ export function Dashboard() {
                 <tr
                   key={c.id}
                   tabIndex={0}
-                  onClick={() => void navigate({ to: "/contracts/$id", params: { id: c.id } })}
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey) window.open(`/contracts/${c.id}`, "_blank", "noopener");
+                    else void navigate({ to: "/contracts/$id", params: { id: c.id } });
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) window.open(`/contracts/${c.id}`, "_blank", "noopener");
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter")
                       void navigate({ to: "/contracts/$id", params: { id: c.id } });
@@ -335,7 +341,16 @@ export function Dashboard() {
                           .join("")}
                       </span>
                       <div>
-                        <div className="cell-name">{c.tenant_name}</div>
+                        {/* A real link, so right-click → "Open in new tab" works. */}
+                        <Link
+                          to="/contracts/$id"
+                          params={{ id: c.id }}
+                          className="cell-name row-link"
+                          onClick={(e) => e.stopPropagation()}
+                          onAuxClick={(e) => e.stopPropagation()}
+                        >
+                          {c.tenant_name}
+                        </Link>
                         <div className="cell-secondary">{c.tenant_email}</div>
                       </div>
                     </div>
@@ -360,7 +375,15 @@ export function Dashboard() {
                   </td>
                   <td className="text-muted-foreground">{date(c.created_at)}</td>
                   <td>
-                    <ChevronRight size={13} className="text-muted-foreground" />
+                    <Link
+                      to="/contracts/$id"
+                      params={{ id: c.id }}
+                      aria-label="Open contract"
+                      onClick={(e) => e.stopPropagation()}
+                      onAuxClick={(e) => e.stopPropagation()}
+                    >
+                      <ChevronRight size={13} className="text-muted-foreground" />
+                    </Link>
                   </td>
                 </tr>
               ))}

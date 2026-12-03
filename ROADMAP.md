@@ -4,7 +4,143 @@ The single list of what is built and what is left. **Tick items here when they a
 
 Legend: `[x]` done · `[ ]` to do · `[~]` partly done · **(ask)** = confirm with the user before building
 
-Last updated: 2026-11-26
+Last updated: 2026-12-03
+
+---
+
+## Coming soon modules — built, switched off on the live site **(user decision 2026-12-03)**
+These parts are **finished and tested, but hidden** until the user asks for them. **Never delete this code** — only the switch changes.
+
+**How to show one:** Railway → service `api` → Variables → `MODULES`, comma separated (`MODULES=editor,own_signing`; `all` = everything; empty or missing = all three hidden). Railway restarts by itself; staff reload the page. No frontend deploy needed. Local `.env` has `MODULES=all`.
+**Where it lives:** `backend/app/modules.py` (list + `require()` on the API routes) · `frontend/src/api/modules.ts` (names staff see) · `components/workspace/coming-soon.tsx` · tests `backend/tests/test_modules.py`.
+
+| Switch | Shown as | What it contains | Needs first |
+|---|---|---|---|
+| `editor` | Document editor | Create/edit document templates and content blocks: blocks, drag and drop, tables, pictures, pricing tables, cover page / + menu, table of contents, fields, roles + Manage window, conditions, variables, Design (themes, header/footer), Workflow settings, Attachments | — |
+| `own_signing` | Living High signing | Replaces Documenso for **new** contracts: signing page, email code, operator/tenants/viewers, ID + photo uploads, certificate, audit log, sealed PDF, verify page; "switch template to our signing"; duplicating PDF templates. While off, uploaded PDFs and new contracts go through Documenso as before | `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway (else PDFs aren't sealed) |
+| `editor_sending` | Send editor documents | New contract from a document template: person per role, CC, variables, draft editing, approval, sending, signing on the document, reminders, forwarding, suggested edits, Chromium PDF | `editor` + `own_signing` |
+
+**Always visible:** the whole Templates page with everything migrated from PandaDoc — document templates + folders, content library, archived (open view-only; folders, move, rename, archive work), Forms / Email templates / Shared with me (empty in PandaDoc; its 3 forms were unused sample drafts).
+**Not affected by the switches:** links already sent to signers, the verify page, Documenso contracts (code stays until the last open one finishes — 2 open in production on 2026-12-03).
+
+**Going live with this state**
+- [x] `requirements.txt` + Dockerfile complete (pyHanko, cryptography, Playwright + Chromium were missing) (2026-12-03)
+- [ ] Deploy backend to Railway (first), then push to `main` (Vercel deploys the frontend)
+- [ ] Copy the migrated templates, folders, content library and pictures into the live database (they are only in the dev database; leave out the "ZZ …" test templates)
+
+---
+
+## Phase 14 — Full PandaDoc replacement: own document editor + template migration 🔶 **(decided 2026-12-01, branch `pandadoc-migration`)**
+Peter (GM, 2026-12-01): the new app replaces PandaDoc and **all** its features; every PandaDoc template moves across with the **same names, folders and subfolders** and works like it did in PandaDoc. Old sent/signed documents stay in PandaDoc. Templates are **built and 100% editable inside our app** (not uploaded PDFs). Payments / pricing tables come later. Email templates + "Shared with me" are empty in PandaDoc — leave them.
+
+**Decisions (user, 2026-12-01):** build the complete editor first, migrate after; migration auto-places fields, then we run a full automated check on every template, then the team double-checks. Editor engine and PDF renderer were left to us → **TipTap v3 (free/MIT parts only, no Pro)** + our own page canvas; the **same HTML + one shared stylesheet** drives the editor, the tenant signing page and the PDF, printed by **headless Chromium (Playwright)** so the PDF looks exactly like the template. Work stays local on `pandadoc-migration`; production (Documenso) is untouched until we switch.
+
+**What's in PandaDoc (API scan 2026-12-01):** 110 templates in 14 top folders (3 levels; incl. BACKUPS, C H I N E S E, S P A N I S H mirror trees), 62 archived templates, 15 content-library items, 3 draft forms. Fields: 1,176 text · 618 dropdown · 168 checkbox · 150 date · 109 signature · 74 collect file · 11 radio. 1–3 roles per template (Manager/Tenant/Occupant/Operator…), signing order in 78. Variables (`Document.CreatedDate`, `Tenant.FirstName`, `Occu.Fees`…) in ~70. Pricing tables in 6 (credit card).
+
+**PandaDoc API facts (tested 2026-12-01):** creating documents via API is blocked ("document usage limit") → we never create anything there. Template details give roles/fields/variables/pricing but **no content and no positions**. Existing documents give: **DOCX export** (beta, full text/tables/images, works) + fields with type/role/settings/**dropdown options** but `layout: null`; empty fields are absent from the export. → Importer places fields by matching the filled values in the latest completed document's DOCX (values replaced by empty fields — no personal data kept); unmatched fields go to a "Fields to place" tray + report.
+
+**Step 14.1 — Workspace + folders (PandaDoc left menu)**
+- [x] Sections: Document templates · Content library · Forms · Email templates (empty) · Shared with me (empty) · Archived
+- [x] Folders + subfolders (any depth) per section: create, rename, move, delete (empty only), breadcrumbs, "All templates" root
+- [x] Templates/content items: move to folder, rename, duplicate, archive + restore, search · **+ Template** menu = Create template / Upload PDF (2026-12-02)
+
+**Step 14.2 — Document model + renderer**
+- [ ] Template body stored as TipTap JSON (`templates.content`), page settings (size, orientation, margins), sections
+- [x] One `document.css` shared by editor, signing page, PDF — the same React document view everywhere (`doc-viewer.tsx`); no separate Python renderer needed (Chromium prints the frontend's `/render/<id>` page) (2026-12-03)
+- [x] Chromium PDF (`render_service.py`, Playwright) with page breaks, header/footer + page numbers on every page, answers + signatures in place; certificate + pyHanko seal unchanged (2026-12-03) — **deploy: Railway image needs Chromium (`playwright install --with-deps chromium`) or `CHROMIUM_PATH`**
+- [ ] Old PDF-upload templates keep working
+
+**Step 14.3 — Editor shell (PandaDoc look)**
+- [x] Part 1 (2026-12-02): TipTap v3 editor opens for editor templates — top bar (rename, TEMPLATE badge, folder path, save status, zoom, Save), formatting toolbar (styles, font, size, B/I/U/S, colour, highlight, link, align, line spacing, lists, quote, divider, page break, tables with merge/split), A4 page canvas, right rail with all 10 panels, Add blocks + Design (page size/orientation/margins/default font) working, autosave 1.5 s + Ctrl+S + conflict check. Backend `GET/PUT /api/templates/{id}/document`.
+- [x] Blocks like PandaDoc (2026-12-02): hover outline + drag handle to move blocks, dark block toolbar (move up/down, duplicate, delete), drag blocks from the panel onto the page, PandaDoc-style tiles
+- [x] 2026-12-02: page = list of blocks (`section` node) — Enter adds a line inside the block, new blocks only from Add blocks; PandaDoc defaults (Arial 15px, black, line 1.5, no paragraph gaps, table border #666, px font sizes); table cell colour; saves queued + conflict check uses `document_saved_at` (renames no longer trigger "someone else saved")
+- [x] 2026-12-02: test rebuild of PandaDoc "Credit Card Payments - Occupancy" from its DOCX export (exact sizes/colours/page) — matches; pricing table is a normal table until payments
+- [x] 2026-12-02: **Pricing table block** (PandaDoc model, checked via API: 6 credit-card templates, hidden 3.65 % Tax per row): rows (red +), + Section, row settings (qty, discount, tax/fee % or $), columns show/hide/rename (hidden still count), header colour, summary lines discount/tax/fee (green +), live total in AUD — `editor/pricing/`. Still to do: staff enter the amount on New Contract (14.8), backend renderer for signing/PDF (14.2), card payment (later)
+- [~] Part 2: images ✓, table of contents ✓ (2026-12-02); video, columns, signature block, automatic page splitting to do
+- [ ] Top bar: name (rename), "TEMPLATES" badge, folder breadcrumb, updated time, undo/redo, zoom, page count, Save / "Create document"
+- [ ] Page canvas (white pages on dotted background, page breaks, page thumbnails), left page list
+- [ ] Right icon rail + panels: Add blocks · Roles · Fields · Content library · Variables · Design · Workflow · Attachments · Automations · Pricing (later) · Apps (skip)
+
+**Step 14.4 — Blocks + text**
+- [ ] Text (bold/italic/underline/strike, font, size, colour, highlight, align, line height, lists, links), headings, quote
+- [ ] Image (upload, resize, align), video (embed), table (merge/split cells, header row, colours, borders), divider, spacer, page break, columns, table of contents
+- [ ] Drag handle to move blocks, duplicate/delete block, copy/paste from Word keeps formatting
+
+**Step 14.5 — Fields (all PandaDoc types + settings)**
+- [x] Signature, Initials, Text, Date, Checkbox, Radio buttons, Dropdown, Collect files, Stamp (2026-12-02) (+ Card details later)
+- [x] Settings (2026-12-02): role, required, placeholder, field name, pre-filled value, masked, several lines, character limit, date format, options + pre-selected, radio layout, max files, font size, width/height (todo: alignment, paste option list)
+- [x] Conditional fields (2026-12-02): "Show only if" another dropdown/radio/checkbox answer; loops blocked; renamed options keep their conditions; "if" badge on the page (signing page must apply it — 14.8)
+- [x] Floating fields (2026-12-02): drag from panel, move, resize, duplicate, delete; anchored to their block (moves with it); click a tile = add at the text cursor. PandaDoc templates use floating only (checked via API) — inline not needed
+
+**Step 14.6 — Roles + Workflow**
+- [x] Roles panel (2026-12-02): add/rename/delete/order, colour, type staff/signer/viewer (stored in page_settings.roles; default Operator + Tenant)
+- [x] Workflow panel (2026-12-02): sign in order on/off + reorder roles, redirect after last signature (https only), reminders every N days, link expiry days, default email subject/message (page_settings.workflow; used when sending — 14.8)
+- [x] "Preview as [role]" in the editor (2026-12-02): own fields active, others greyed + locked, conditions applied. Signing order OFF = everyone (staff too) gets the link at once; signing page (14.8) must lock other people's fields until they have filled them
+- [x] Variables (2026-12-02): inline [Name] chips (typing [Tenant.FirstName] converts), Variables panel — custom (with default values, page_settings.variables), people (Role.FirstName/LastName/Email/Phone/Company per role), system (Document.CreatedDate/Name, Sender.*); values filled when sending (14.8)
+- [x] Images (2026-12-02): Image tile / drop / paste → upload (PNG/JPG/WEBP/GIF, 5 MB, magic bytes) to storage, table template_assets, public GET /api/assets/{uuid} (cached); stored as "/api/assets/<id>"; resizable corners, alignment via paragraph; drag the Image tile to place it exactly → empty picture box (click or drop a file) turns into the picture there
+- [x] Roles: add/rename/delete/reorder, colour, signer/approver/CC, pre-assigned person (document sender / fixed email) — "Manage" window (2026-12-02)
+- [~] Signing order, approval required, redirect after completion, document forwarding, signature forwarding, suggest edits / resolve, download, attach PDF to email, reminders, expiry — settings stored + edited (2026-12-02); acted on in 14.8 sending
+
+**Step 14.7 — Variables, Content library, Design, Attachments, Automations**
+- [~] Variables: system (`Document.CreatedDate/ExpirationDate/RefNumber/SentDate/SeqNumber/Value/Name`, `Sender.*`, `<Role>.*`) + custom; `[Variable]` chips in text ✓ (2026-12-02); filled on New Contract → 14.8
+- [ ] Content library: reusable blocks with folders; insert into a template; edit in the same editor
+- [x] Design (PandaDoc layout): theme save-as-new / choose, theme colour, headings + text typography, Table / Pricing table / Table of contents styles (borders H/V/outline, style, width, colour, row + alternate colour, padding, header/section/text/description typography), page setup, background, header + footer with page numbers (2026-12-02)
+- [x] Attachments: up to 10 files per template (PDF, pictures, Word/Excel/PowerPoint, 15 MB, magic-byte checked, private storage), rename, reorder, download (2026-12-02); shown on signing page → 14.8
+- [ ] Automations: on completed / viewed → notify staff, email copy, move to folder
+
+**Step 14.8 — Sending from editor templates**
+- [x] New Contract for editor templates: person per role (pre-assigned / sender / staff default), CC, custom variables, email → "Review & edit document" (draft in the editor) or Send; approval flow; contract page (document, preview PDF, approval, suggestions) (2026-12-03)
+- [x] Signing page shows the real document (variables filled, own fields live, others greyed until done) + attachments, download, forward a copy, pass signing on, suggest/resolve edits, redirect after signing (2026-12-03). Workflow: signing order on/off, reminders (background job), link expiry, default email, PDF-or-link completion email — all tested end to end
+
+**Step 14.9 — Forms** (PandaDoc forms = public-link documents anyone can fill and sign)
+- [ ] Form = template + public link; submissions become contracts
+
+**Step 14.10 — Migration (after the app is complete)**
+- [x] 2026-12-02 **Full read-only PandaDoc backup** (PandaDoc subscription ends soon): `docs/pandadoc_backup/` (git-ignored, personal data, delete after migration) — 110 active + 63 archived templates (details, pictures, one document's DOCX + PDF + fields), folder tree, content library, forms; pass 2 = up to 3 completed documents per template (PDF + answers) to find field positions. Scripts in the session scratchpad (pd_backup*.py)
+- [x] 2026-12-02 Converter `backend/tools/pandadoc/convert.py` (DOCX → TipTap): blocks = PandaDoc spacer lines, page breaks = sectPr, px sizes, line spacing (atLeast ≥ 1.149), empty lines, space before/after, indents, paragraph backgrounds, highlights, links, lists, tables (spans, colours), pictures, pricing tables, variable values → chips. Checked against PandaDoc PDF positions: lines within ~3–7 px
+- [x] 2026-12-02 Importer `backend/tools/pandadoc/import_templates.py` (re-runnable, `import_map.json`): same folders/subfolders, same names, roles (document-sender role = staff), custom variables, archived → archived; report `import_report.json`
+- [x] Fields: read from PandaDoc's own editor (pd_capture.py) + positions measured on its page (pd_geometry.py) → every field with its exact place; 97 active templates re-imported with all fields (2026-12-03)
+- [ ] Templates never sent in PandaDoc (no document to export): placeholder text + roles/variables; rebuild by hand (list in report)
+- [x] Automatic page flow: the PDF continues long text on new pages (Chromium print); editor + signing page show dashed "Page N starts here in the PDF" lines (2026-12-03)
+- [~] Archived templates → Archived ✓; content library → Content library ✓ (15 items read from PandaDoc's editor, roles kept, 2026-12-02); forms → Forms
+- [ ] Automated check of every template (field count/type per role vs PandaDoc, each field's text context vs the PandaDoc PDF, page count) + report; team double-checks
+
+**Later:** pricing tables + credit card payments (the 6 credit-card templates use a pricing table with a 3.65% merchant fee).
+
+---
+
+## Phase 13 — Own signing engine (remove Documenso) 🔶 **(decided 2026-11-30)**
+Living High no longer needs Documenso. We sign, seal and archive everything ourselves. The phases below that mention Documenso describe the old system.
+
+**Decisions (user, 2026-11-30):** any number of signers per template (Tenant 1, Tenant 2 … + optional "Living High rep"); everyone signs at the same time by default, "in order" optional per template; extra signers can be optional; one decline stops the contract; email code (OTP via Resend) before signing; free self-made seal certificate to start (pyHanko); photos/attachments stored separately and listed with SHA-256 on the certificate; IP/device shown to everyone who can see the contract; certificate + audit log are our own design (PandaDoc-style layout, no Living High logo, no PandaDoc branding) with a QR code + public verify page per certificate; dashboard/contract page keep the same timeline and the same 3 download buttons.
+
+**Step 1 — Certificate + audit log design**
+- [x] `app/services/certificate_pdf.py` — Certificate of Completion (signer cards with signature, times, IP, device, identity, consent; attachments; SHA-256 fingerprints; QR) + Audit Log (same steps/words as the activity timeline, IP/device details, integrity hashes). fpdf2 + segno, Manrope/DM Sans/Dancing Script (OFL) in `app/assets/fonts` (2026-11-30)
+- [x] `generate_sample_certificate.py` — sample PDFs with fake data (2 signers) (2026-11-30)
+- [ ] User approves the design
+
+**Step 2 — Backend signing core**
+- [ ] Template signers list (`templates.signers`), fields belong to a signer; drop `documenso_*` use for new templates
+- [ ] Per-recipient signing token (random, SHA-256 stored, expiry, revocable), signing order, status per recipient
+- [ ] Public signing API (`/api/sign/{token}`): load document + own fields, email code, consent, save values, uploads (attachments, live photos), finish, decline
+- [ ] Events become the audit trail: IP + device columns, hash chain (`prev_hash`/`hash`), same names for timeline and audit log
+- [ ] Finalise: draw values + signatures onto the PDF (pypdf + fpdf2), seal with pyHanko, certificate + audit log, store with SHA-256, email signed copy to every signer
+- [ ] Public verify page `/verify/{reference}` (shows status, signers, fingerprints — no personal details beyond names)
+
+**Step 3 — Tenant signing page (mobile first)**
+- [ ] `/sign/<token>`: email code → consent → guided fields ("Next field") → draw or type signature → finish; decline option
+- [ ] Attachment upload + live photo (camera with live preview, not the gallery)
+
+**Step 4 — Editor + sending**
+- [ ] Editor: signers (Tenant 1/2/…, Living High rep, Staff), colour per signer, new **Attachment** and **Live photo** fields; save no longer calls Documenso
+- [ ] New Contract: name + email per signer; "Signed 1 of 2" status
+- [ ] Sending switches to our system; contracts already sent through Documenso finish there
+
+**Step 5 — Remove Documenso**
+- [ ] When no open Documenso contracts remain: delete `documenso_client.py`, webhooks, send queue, catch-up; cancel the Documenso plan
+- [ ] Then: reminders, expiry, staff notifications (our own scheduler)
+
+**Open:** how long to keep ID photos (ask client); lawyer check of the new signing process.
 
 ---
 
@@ -170,6 +306,8 @@ Last updated: 2026-11-26
 | 2026-11-26 | Template PDFs normalised (explicit page boxes) before upload |
 | 2026-11-26 | Tenant-only signer for now; multiple signers pending user answer |
 | 2026-11-26 | Staff login = email + password, roles Admin / Manager / Member (PandaDoc names); Members see only their own contracts |
+| 2026-11-30 | **Drop Documenso** — our own signing page, PDF sealing, certificate, audit log and verify page (Phase 13). Multiple signers, attachments and live photos added |
+| 2026-11-30 | PDFs made with fpdf2 + pypdf (+ pyHanko seal). Never PyMuPDF (AGPL) |
 
 ## Open questions for the user
 1. Do contracts need a second signer (co-tenant / Living High rep)?

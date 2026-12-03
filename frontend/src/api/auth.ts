@@ -2,6 +2,8 @@ import { changed } from "./store";
 import { http, setUnauthorizedHandler } from "./http";
 import { contractApi } from "./contracts";
 import { templateApi } from "./templates";
+import { libraryApi } from "./library";
+import { setModules } from "./modules";
 
 export type Role = "admin" | "manager" | "member";
 export const ROLE_LABEL: Record<Role, string> = { admin: "Admin", manager: "Manager", member: "Member" };
@@ -16,6 +18,8 @@ export interface StaffUser {
   must_change_password: boolean;
   last_login_at: string | null;
   created_at: string;
+  /** Modules that are switched on (see modules.ts); the rest show "Coming soon". */
+  modules?: string[];
 }
 
 type Status = "unknown" | "signed-in" | "signed-out" | "error";
@@ -28,9 +32,11 @@ let enterUntil = 0;
 
 function setSignedOut() {
   user = null;
+  setModules(undefined);
   status = "signed-out";
   contractApi.reset();
   templateApi.reset();
+  libraryApi.reset();
   changed();
 }
 
@@ -46,6 +52,7 @@ function load(): Promise<void> {
     .get<StaffUser>("/api/auth/me")
     .then((u) => {
       user = u;
+      setModules(u.modules);
       status = "signed-in";
     })
     .catch((e: unknown) => {
@@ -99,8 +106,10 @@ export const authApi = {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address.");
     if (!password) throw new Error("Enter your password.");
     const signedIn = await http.post<StaffUser>("/api/auth/login", { email: email.trim(), password });
+    setModules(signedIn.modules);
     contractApi.reset();
     templateApi.reset();
+    libraryApi.reset();
     // Load the dashboard while the animation plays; `finish.ready` resolves when it's in.
     const ready = Promise.allSettled([contractApi.refresh(), templateApi.refresh()]).then(() => undefined);
     const finish = () => {
@@ -134,9 +143,11 @@ export const authApi = {
     ),
   async acceptInvite(token: string, name: string, password: string) {
     user = await http.post<StaffUser>(`/api/auth/invite/${encodeURIComponent(token)}/accept`, { name, password });
+    setModules(user.modules);
     status = "signed-in";
     contractApi.reset();
     templateApi.reset();
+    libraryApi.reset();
     changed();
   },
 };

@@ -1,6 +1,29 @@
-import type { Contract, ContractEvent } from "./types";
+import type { Contract, ContractEvent, Recipient, RecipientRole } from "./types";
 import { createCache } from "./store";
-import { http } from "./http";
+import { API_BASE, http } from "./http";
+import type { JSONContent } from "@tiptap/react";
+import type { PageSettings } from "./documents";
+
+/** An editor-template contract's own copy of the document (+ what the editor needs to show it). */
+export interface ContractDocument {
+  id: string;
+  name: string;
+  kind: "document";
+  template_id: string | null;
+  folder_id: null;
+  content: JSONContent;
+  page_settings: Partial<PageSettings>;
+  updated_at: string;
+  status: string;
+  reference: string | null;
+  variables: Record<string, string>;
+  approval_status: "pending" | "approved" | "rejected" | null;
+  approval_required: boolean;
+  can_approve: boolean;
+  values: Record<string, string>;
+  recipients: Recipient[];
+  workflow: { emailSubject?: string; emailMessage?: string; signingOrder?: boolean; approvalRequired?: boolean };
+}
 
 type ContractWithEvents = Contract & { events: ContractEvent[] };
 // next_send_at comes back with the contract when it is queued (Documenso rate limit).
@@ -36,6 +59,27 @@ const cache = createCache<ContractWithEvents[]>(
   Number.POSITIVE_INFINITY,
 );
 
+/** Someone to add to an own-engine contract. */
+export interface PersonIn {
+  role: RecipientRole;
+  name: string;
+  email: string;
+}
+
+export interface SignerUpload {
+  id: string;
+  kind: "attachment" | "photo";
+  filename: string;
+  content_type: string;
+  size: number;
+  capture: "camera" | "file" | null;
+  created_at: string;
+  who: string | null;
+  role: RecipientRole | null;
+  slot: number | null;
+  url: string;
+}
+
 export interface EmailText {
   subject?: string;
   message?: string;
@@ -64,6 +108,7 @@ export const contractApi = {
   async create(
     data: Omit<Contract, "id" | "created_by" | "created_at" | "updated_at">,
     email: EmailText = {},
+    people: PersonIn[] = [],
   ): Promise<Contract> {
     const { status, ...details } = data;
     const created = await http.post<{ id: string }>("/api/contracts/", {
@@ -78,6 +123,7 @@ export const contractApi = {
       start_date: details.start_date || null,
       end_date: details.end_date || null,
       custom_values: details.custom_values ?? {},
+      recipients: people.map((x) => ({ role: x.role, name: x.name.trim(), email: x.email.trim() })),
     });
     if (status === "sent") {
       try {
@@ -112,6 +158,96 @@ export const contractApi = {
     await cache.refresh();
     return r;
   },
+
+  // ---------- people on an own-engine contract ----------
+  async addPerson(key: string, person: PersonIn) {
+    try {
+      return await http.post<Recipient>(`/api/contracts/${key}/recipients`, person);
+    } finally {
+      await cache.refresh();
+    }
+  },
+  async updatePerson(key: string, rid: string, patch: { name?: string; email?: string; require_code?: boolean }) {
+    try {
+      return await http.patch<Recipient>(`/api/contracts/${key}/recipients/${rid}`, patch);
+    } finally {
+      await cache.refresh();
+    }
+  },
+  async removePerson(key: string, rid: string) {
+    try {
+      await http.delete(`/api/contracts/${key}/recipients/${rid}`);
+    } finally {
+      await cache.refresh();
+    }
+  },
+  /** The person's personal link (to send by WhatsApp/SMS). Logged in the audit trail. */
+  async copyLink(key: string, rid: string, skipCode = false) {
+    const r = await http.post<{ url: string; require_code: boolean }>(
+      `/api/contracts/${key}/recipients/${rid}/link`,
+      { skip_code: skipCode },
+    );
+    void cache.refresh();
+    return r;
+  },
+  async resendTo(key: string, rid: string) {
+    try {
+      await http.post(`/api/contracts/${key}/recipients/${rid}/resend`, {});
+    } finally {
+      await cache.refresh();
+    }
+  },
+  /** "Fill in & sign now" — the signed-in staff member is the Operator. Returns the in-app path. */
+  async signNow(key: string) {
+    return http.post<{ url: string; path: string }>(`/api/contracts/${key}/sign-now`, {});
+  },
+  // ---------- editor templates ----------
+  async createDocument(body: {
+    template_id: string;
+    title: string;
+    people: { role_id: string; name: string; email: string }[];
+    viewers: { name: string; email: string }[];
+    variables: Record<string, string>;
+  }) {
+    const r = await http.post<{ id: string; status: string; approval_required: boolean }>("/api/contracts/document", body);
+    await cache.refresh();
+    return r;
+  },
+  getDocument: (key: string) => http.get<ContractDocument>(`/api/contracts/${key}/document`),
+  saveDocument: (key: string, content: unknown, pageSettings: unknown) =>
+    http.put<{ id: string; updated_at: string }>(`/api/contracts/${key}/document`, { content, page_settings: pageSettings }),
+  updateDraft: (key: string, patch: { title?: string; variables?: Record<string, string> }) => http.patch(`/api/contracts/${key}/draft`, patch),
+  async send(key: string, email: EmailText = {}) {
+    try {
+      await http.post(`/api/contracts/${key}/send`, { email_subject: email.subject?.trim() || null, email_message: email.message?.trim() || null });
+    } finally {
+      await cache.refresh();
+    }
+  },
+  async requestApproval(key: string) {
+    try {
+      await http.post(`/api/contracts/${key}/approval/request`, {});
+    } finally {
+      await cache.refresh();
+    }
+  },
+  async decideApproval(key: string, approve: boolean, note = "") {
+    try {
+      await http.post(`/api/contracts/${key}/approval`, { approve, note });
+    } finally {
+      await cache.refresh();
+    }
+  },
+  async resolveSuggestion(key: string, sid: string) {
+    try {
+      await http.post(`/api/contracts/${key}/suggestions/${sid}/resolve`, {});
+    } finally {
+      await cache.refresh();
+    }
+  },
+  previewUrl: (key: string) => `${API_BASE}/api/contracts/${key}/preview.pdf`,
+  /** ID files and live photos the signers gave (short-lived links). */
+  uploads: (key: string) => http.get<SignerUpload[]>(`/api/contracts/${key}/uploads`),
 
   /** Download the signed agreement, certificate or audit log from our own storage. */
   async download(key: string, kind: "signed_pdf" | "certificate" | "audit_log") {

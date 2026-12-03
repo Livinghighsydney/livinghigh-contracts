@@ -11,6 +11,12 @@ _HEADERS = {
 }
 
 
+def new_key(path: str) -> str:
+    """Key for a NEW file. Local dev (STORAGE_PREFIX=dev/) writes under dev/ so tests never touch real files.
+    Existing keys are always read exactly as stored."""
+    return f"{settings.storage_prefix}{path}"
+
+
 async def upload(key: str, data: bytes, content_type: str = "application/pdf") -> str:
     async with httpx.AsyncClient() as client:
         resp = await client.post(

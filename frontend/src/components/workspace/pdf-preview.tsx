@@ -16,8 +16,8 @@ export function PdfPreview({
   return (
     <div className="pdf-wrap">
       <div className="flex justify-center gap-5 text-[10px] mb-5">
-        <span className="text-primary">● Filled from contract</span>
-        <span className="text-tenant">● Tenant fills in</span>
+        <span className="text-operator">● Operator (Living High)</span>
+        <span className="text-tenant">● Tenant</span>
       </div>
       <ClientOnly fallback={<p className="empty-state">Opening agreement…</p>}>
         <Suspense fallback={<p className="empty-state">Opening agreement…</p>}>

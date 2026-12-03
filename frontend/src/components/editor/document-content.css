@@ -1,0 +1,404 @@
+/*
+ * How an editor template LOOKS — used by the editor, the tenant signing page and the PDF (ROADMAP 14.2).
+ * Keep it the single source of truth: anything that changes the printed document belongs here,
+ * editor-only chrome (toolbars, panels, selection outlines) belongs in document.css.
+ * Units: pt for type so the PDF matches; the page box sets --doc-* variables from the Design panel.
+ */
+.doc-content {
+  font-family: var(--text-font, var(--doc-font, "DM Sans", sans-serif));
+  font-size: var(--text-size, var(--doc-size, 11pt));
+  color: var(--text-color, var(--doc-color, #1f2937));
+  line-height: var(--text-line, var(--doc-line, 1.5));
+  font-weight: var(--text-weight, 400);
+  font-style: var(--text-style, normal);
+  text-transform: var(--text-transform, none);
+  outline: none;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+.doc-content > * + * {
+  margin-top: 0.55em;
+}
+/* Blocks (sections): the unit you hover, drag and delete; Enter adds lines inside a block. */
+/* Like PandaDoc: a fixed gap between two blocks (measured on PandaDoc PDFs: ≈ 24 px); no gap between paragraphs. */
+.doc-content > .doc-block + .doc-block {
+  margin-top: 24px;
+}
+.doc-block > * + * {
+  margin-top: 0;
+}
+.doc-block > h1:first-child,
+.doc-block > h2:first-child,
+.doc-block > h3:first-child,
+.doc-block > h4:first-child,
+.doc-block > table:first-child,
+.doc-block > .tableWrapper:first-child {
+  margin-top: 0;
+}
+.doc-block > .tableWrapper:last-child > table,
+.doc-block > table:last-child {
+  margin-bottom: 0;
+}
+.doc-content p {
+  margin: 0;
+  min-height: 1em;
+}
+.doc-content p + p {
+  margin-top: 0;
+}
+.doc-content h1,
+.doc-content h2,
+.doc-content h3,
+.doc-content h4 {
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 0.9em 0 0.35em;
+  color: inherit;
+}
+.doc-content > h1:first-child,
+.doc-content > h2:first-child,
+.doc-content > h3:first-child {
+  margin-top: 0;
+}
+/* Headings: Design → Typography → Headings (PandaDoc "Basic": 32 / 24 / 19.5 px bold). */
+.doc-content h1 {
+  font-size: var(--h1-size, 2.2em);
+  font-family: var(--h1-font, inherit);
+  color: var(--h1-color, inherit);
+  font-weight: var(--h1-weight, 700);
+  font-style: var(--h1-style, normal);
+  text-decoration: var(--h1-deco, none);
+  text-transform: var(--h1-transform, none);
+  line-height: var(--h1-line, 1.25);
+  text-align: var(--h1-align, inherit);
+}
+.doc-content h2 {
+  font-size: var(--h2-size, 1.6em);
+  font-family: var(--h2-font, inherit);
+  color: var(--h2-color, inherit);
+  font-weight: var(--h2-weight, 700);
+  font-style: var(--h2-style, normal);
+  text-decoration: var(--h2-deco, none);
+  text-transform: var(--h2-transform, none);
+  line-height: var(--h2-line, 1.25);
+  text-align: var(--h2-align, inherit);
+}
+.doc-content h3 {
+  font-size: var(--h3-size, 1.3em);
+  font-family: var(--h3-font, inherit);
+  color: var(--h3-color, inherit);
+  font-weight: var(--h3-weight, 700);
+  font-style: var(--h3-style, normal);
+  text-decoration: var(--h3-deco, none);
+  text-transform: var(--h3-transform, none);
+  line-height: var(--h3-line, 1.25);
+  text-align: var(--h3-align, inherit);
+}
+.doc-content h4 {
+  font-size: 1.1em;
+}
+.doc-content strong {
+  font-weight: 700;
+}
+.doc-content a {
+  color: var(--theme-color, #1d4ed8);
+  text-decoration: underline;
+}
+.doc-content ul,
+.doc-content ol {
+  padding-left: 1.6em;
+  margin: 0.4em 0;
+}
+.doc-content ul {
+  list-style: disc;
+}
+.doc-content ul ul {
+  list-style: circle;
+}
+.doc-content ol {
+  list-style: decimal;
+}
+.doc-content li > p {
+  margin: 0;
+}
+.doc-content li + li {
+  margin-top: 0.2em;
+}
+.doc-content blockquote {
+  border-left: 3px solid #cbd5e1;
+  padding-left: 1em;
+  color: #475569;
+  margin: 0.6em 0;
+}
+.doc-content hr {
+  border: 0;
+  border-top: 1px solid #d1d5db;
+  margin: 1em 0;
+}
+.doc-content mark {
+  padding: 0 0.1em;
+  border-radius: 2px;
+  color: inherit;
+}
+/* Tables: Design → Tables → Table (borders, row colours, padding, header + text typography).
+   Cells imported from PandaDoc carry their own padding / border colour inline and keep them. */
+.doc-content table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+  margin: 0;
+}
+.doc-content th,
+.doc-content td {
+  border: var(--tb-bw, 1px) var(--tb-bs, solid) var(--tb-bc, #666666); /* PandaDoc table: 0.75pt #666 */
+  padding: var(--tb-pad, 7px 7.2px);
+  vertical-align: top;
+  position: relative;
+}
+.doc-content td {
+  font-family: var(--tb-text-font, inherit);
+  color: var(--tb-text-color, inherit);
+  font-size: var(--tb-text-size, inherit);
+  font-weight: var(--tb-text-weight, inherit);
+  font-style: var(--tb-text-style, inherit);
+  text-decoration: var(--tb-text-deco, none);
+  text-transform: var(--tb-text-transform, inherit);
+  line-height: var(--tb-text-line, inherit);
+  text-align: var(--tb-text-align, inherit);
+}
+.doc-content th {
+  background: var(--tb-head-bg, #efefef);
+  font-family: var(--tb-head-font, inherit);
+  color: var(--tb-head-color, inherit);
+  font-size: var(--tb-head-size, inherit);
+  font-weight: var(--tb-head-weight, 700);
+  font-style: var(--tb-head-style, normal);
+  text-decoration: var(--tb-head-deco, none);
+  text-transform: var(--tb-head-transform, none);
+  line-height: var(--tb-head-line, inherit);
+  text-align: var(--tb-head-align, left);
+}
+.doc-content table:not(.pt-table) tbody tr:nth-child(odd) > td {
+  background-color: var(--tb-row, transparent);
+}
+.doc-content table:not(.pt-table) tbody tr:nth-child(even) > td {
+  background-color: var(--tb-alt, var(--tb-row, transparent));
+}
+[data-tb-h="off"] .doc-content table:not(.pt-table) :is(td, th) {
+  border-top-width: 0;
+  border-bottom-width: 0;
+}
+[data-tb-v="off"] .doc-content table:not(.pt-table) :is(td, th) {
+  border-left-width: 0;
+  border-right-width: 0;
+}
+[data-tb-o="off"] .doc-content table:not(.pt-table) tr:first-child > * {
+  border-top-width: 0;
+}
+[data-tb-o="off"] .doc-content table:not(.pt-table) tr:last-child > * {
+  border-bottom-width: 0;
+}
+[data-tb-o="off"] .doc-content table:not(.pt-table) tr > :first-child {
+  border-left-width: 0;
+}
+[data-tb-o="off"] .doc-content table:not(.pt-table) tr > :last-child {
+  border-right-width: 0;
+}
+.doc-content td > p,
+.doc-content th > p {
+  margin: 0;
+}
+.doc-content img {
+  max-width: 100%;
+  height: auto;
+}
+/* Page break: in print it starts a new page; on screen it looks like the gap between two sheets. */
+.doc-content .doc-page-break {
+  break-after: page;
+  page-break-after: always;
+}
+@media print {
+  .doc-content .doc-page-break {
+    height: 0;
+    margin: 0;
+    border: 0;
+    background: none;
+  }
+  .doc-content .doc-page-break span {
+    display: none;
+  }
+}
+
+/* Pricing table (PandaDoc look): table + right-aligned summary/total lines */
+.doc-content .pt {
+  position: relative;
+}
+/* Pricing table: Design → Tables → Pricing table. */
+.doc-content .pt-table th,
+.doc-content .pt-table td {
+  vertical-align: top;
+  border: var(--pt-bw, 1px) var(--pt-bs, solid) var(--pt-bc, #666666);
+  padding: var(--pt-pad, 7px 7.2px);
+}
+.doc-content .pt-table th {
+  font-family: var(--pt-head-font, inherit);
+  color: var(--pt-head-color, inherit);
+  font-size: var(--pt-head-size, inherit);
+  font-weight: var(--pt-head-weight, 700);
+  font-style: var(--pt-head-style, normal);
+  text-decoration: var(--pt-head-deco, none);
+  text-transform: var(--pt-head-transform, none);
+  line-height: var(--pt-head-line, inherit);
+}
+.doc-content .pt-table td {
+  font-family: var(--pt-text-font, inherit);
+  color: var(--pt-text-color, inherit);
+  font-size: var(--pt-text-size, inherit);
+  font-weight: var(--pt-text-weight, inherit);
+  font-style: var(--pt-text-style, inherit);
+  text-transform: var(--pt-text-transform, inherit);
+  line-height: var(--pt-text-line, inherit);
+}
+.doc-content .pt-table tbody tr:nth-child(odd):not(.pt-section) > td {
+  background-color: var(--pt-row, transparent);
+}
+.doc-content .pt-table tbody tr:nth-child(even):not(.pt-section) > td {
+  background-color: var(--pt-alt, var(--pt-row, transparent));
+}
+[data-pt-h="off"] .doc-content .pt-table :is(td, th) {
+  border-top-width: 0;
+  border-bottom-width: 0;
+}
+[data-pt-v="off"] .doc-content .pt-table :is(td, th) {
+  border-left-width: 0;
+  border-right-width: 0;
+}
+[data-pt-o="off"] .doc-content .pt-table tr:first-child > * {
+  border-top-width: 0;
+}
+[data-pt-o="off"] .doc-content .pt-table tr:last-child > * {
+  border-bottom-width: 0;
+}
+[data-pt-o="off"] .doc-content .pt-table tr > :first-child {
+  border-left-width: 0;
+}
+[data-pt-o="off"] .doc-content .pt-table tr > :last-child {
+  border-right-width: 0;
+}
+.doc-content .pt-desc {
+  color: var(--pt-desc-color, #8d8d8d);
+  font-size: var(--pt-desc-size, 0.87em);
+  font-family: var(--pt-desc-font, inherit);
+  font-weight: var(--pt-desc-weight, inherit);
+  font-style: var(--pt-desc-style, inherit);
+  text-transform: var(--pt-desc-transform, none);
+  line-height: var(--pt-desc-line, inherit);
+}
+.doc-content .pt-section td {
+  font-weight: var(--pt-sec-weight, 700);
+  background: #f8f8f8;
+  font-family: var(--pt-sec-font, inherit);
+  color: var(--pt-sec-color, inherit);
+  font-size: var(--pt-sec-size, inherit);
+  font-style: var(--pt-sec-style, normal);
+  text-transform: var(--pt-sec-transform, none);
+}
+.doc-content .pt-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-top: 0.6em;
+  padding-right: 7.2px;
+}
+.doc-content .pt-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 1.6em;
+}
+.doc-content .pt-amt {
+  min-width: 5.5em;
+  text-align: right;
+}
+.doc-content .pt-total {
+  font-weight: 700;
+}
+
+/* A variable that has a value prints as plain text (signing page / PDF swap the chip for its value). */
+.doc-content .doc-var {
+  white-space: nowrap;
+}
+
+/* Table of contents block: Design → Tables → Table of contents. */
+.doc-content .toc {
+  font-family: var(--toc-font, inherit);
+  color: var(--toc-color, inherit);
+  font-size: var(--toc-size, inherit);
+  font-weight: var(--toc-weight, inherit);
+  font-style: var(--toc-style, inherit);
+  text-transform: var(--toc-transform, none);
+  line-height: var(--toc-line, 1.8);
+}
+.doc-content .toc-title {
+  font-weight: 700;
+  font-size: 1.15em;
+  margin-bottom: 0.3em;
+}
+.doc-content .toc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+  color: inherit;
+  text-decoration: none;
+}
+.doc-content .toc-row.l2 {
+  padding-left: 1.4em;
+}
+.doc-content .toc-row.l3 {
+  padding-left: 2.8em;
+}
+.doc-content .toc-fill {
+  flex: 1;
+  border-bottom: 1px dotted currentColor;
+  opacity: 0.5;
+  transform: translateY(-0.25em);
+}
+[data-toc-dots="off"] .doc-content .toc-fill {
+  border-bottom-color: transparent;
+}
+.doc-content .toc-empty {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+/* Header + footer: Design → Page → Header and Footer (shown at the top / end of every page). */
+.doc-hf {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 1em;
+  font-size: var(--hf-size, 11px);
+  color: var(--hf-color, #000000);
+  font-family: var(--hf-font, inherit);
+  line-height: 1.5;
+  user-select: none;
+}
+.doc-hf > :nth-child(2) {
+  text-align: center;
+}
+.doc-hf > :nth-child(3) {
+  text-align: right;
+}
+.doc-hf.head {
+  margin-bottom: 18px;
+}
+.doc-hf.foot {
+  margin-top: 18px;
+}
+.doc-hf.border.head {
+  border-bottom: 1px solid #ededed;
+  padding-bottom: 6px;
+}
+.doc-hf.border.foot {
+  border-top: 1px solid #ededed;
+  padding-top: 6px;
+}

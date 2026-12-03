@@ -177,6 +177,8 @@ async def send_signing_request(
     document_title: str,
     subject: str | None = None,
     message: str | None = None,
+    button_text: str = "Review and sign",
+    heading: str = "Your agreement is ready to sign",
 ) -> None:
     ensure_configured()
     subject = subject or f"Please sign: {document_title}"
@@ -187,16 +189,29 @@ async def send_signing_request(
 
     msg = _new_message(to_email, to_name, subject)
     msg.set_content(
-        f"{intro}\n\nReview and sign here:\n{signing_url}\n\n"
+        f"{intro}\n\n{button_text}:\n{signing_url}\n\n"
         f"This link is personal to you. Please don't forward it.\n\n— {settings_service.sender_name()}"
     )
     button = (
         f'<p style="margin:24px 0;"><a href="{html.escape(signing_url, quote=True)}" '
         f'style="background:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;'
-        f'border-radius:6px;font-weight:bold;display:inline-block;">Review and sign</a></p>'
+        f'border-radius:6px;font-weight:bold;display:inline-block;">{html.escape(button_text)}</a></p>'
         f'<p style="margin:0;font-size:13px;color:#6b7280;">This link is personal to you. Please don\'t forward it.</p>'
     )
-    msg.add_alternative(_layout("Your agreement is ready to sign", _paragraphs(intro) + button), subtype="html")
+    msg.add_alternative(_layout(heading, _paragraphs(intro) + button), subtype="html")
+    await _send(msg)
+
+
+async def send_signing_code(*, to_email: str, to_name: str, code: str, minutes: int) -> None:
+    """6-digit code that confirms the signer can read this email address."""
+    ensure_configured()
+    msg = _new_message(to_email, to_name, f"Your Living High signing code: {code}")
+    first = f"Hi {_first_name(to_name)},\n\nYour code to open your Living High agreement is {code}. It works for {minutes} minutes."
+    last = "If you didn't ask for this code, you can ignore this email."
+    msg.set_content(f"{first}\n\n{last}\n\n— {settings_service.sender_name()}")
+    big = (f'<p style="margin:20px 0;font-size:30px;letter-spacing:8px;font-weight:bold;'
+           f'font-family:Consolas,Menlo,monospace;">{html.escape(code)}</p>')
+    msg.add_alternative(_layout("Your signing code", _paragraphs(first) + big + _paragraphs(last)), subtype="html")
     await _send(msg)
 
 
@@ -218,6 +233,19 @@ async def send_completed_copy(
     msg.set_content(f"{text}\n\n— {settings_service.sender_name()}")
     msg.add_alternative(_layout("Your signed agreement", _paragraphs(text)), subtype="html")
     msg.add_attachment(signed_pdf, maintype="application", subtype="pdf", filename=filename)
+    await _send(msg)
+
+
+async def send_completed_link(*, to_email: str, to_name: str, document_title: str, link: str) -> None:
+    """Completed document without the PDF attached (template setting): a link to the signed copy instead."""
+    ensure_configured()
+    msg = _new_message(to_email, to_name, f"Signed copy: {document_title}")
+    text = (f"Hi {_first_name(to_name)},\n\nEveryone has signed “{document_title}”. "
+            "Open it with the button below to view and download your signed copy, including the signing certificate.")
+    msg.set_content(f"{text}\n\nView signed copy:\n{link}\n\n— {settings_service.sender_name()}")
+    button = (f'<p style="margin:24px 0;"><a href="{html.escape(link, quote=True)}" style="background:#2563eb;color:#ffffff;'
+              f'text-decoration:none;padding:12px 24px;border-radius:6px;font-weight:bold;display:inline-block;">View signed copy</a></p>')
+    msg.add_alternative(_layout("Your signed document", _paragraphs(text) + button), subtype="html")
     await _send(msg)
 
 

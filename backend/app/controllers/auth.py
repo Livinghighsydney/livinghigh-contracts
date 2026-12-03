@@ -2,11 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 
 from app.deps import COOKIE, clear_session_cookie, current_user, set_session_cookie
+from app import modules
 from app.models.user import User
 from app.services import auth_service
 from app.services.auth_service import ROLE_LABEL
 
 router = APIRouter()
+
+
+def _me(user: User) -> dict:
+    """The signed-in person + which modules are switched on (the rest show "Coming soon")."""
+    return {**auth_service.user_dict(user), "modules": modules.enabled()}
 
 
 class LoginBody(BaseModel):
@@ -35,7 +41,7 @@ async def login(body: LoginBody, request: Request, response: Response):
     except auth_service.AuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
     set_session_cookie(response, token)
-    return auth_service.user_dict(user)
+    return _me(user)
 
 
 @router.post("/logout")
@@ -47,7 +53,7 @@ async def logout(request: Request, response: Response):
 
 @router.get("/me")
 async def me(user: User = Depends(current_user)):
-    return auth_service.user_dict(user)
+    return _me(user)
 
 
 @router.post("/change-password")
@@ -82,4 +88,4 @@ async def accept_invite(token: str, body: AcceptInviteBody, response: Response):
     except auth_service.AuthError as e:
         raise HTTPException(status_code=400, detail=str(e))
     set_session_cookie(response, session_token)
-    return auth_service.user_dict(user)
+    return _me(user)

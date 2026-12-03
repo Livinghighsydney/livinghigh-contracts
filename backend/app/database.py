@@ -10,6 +10,8 @@ MODELS = [
     "app.models.template",
     "app.models.user",
     "app.models.setting",
+    "app.models.folder",
+    "app.models.content_item", "app.models.asset",
 ]
 
 

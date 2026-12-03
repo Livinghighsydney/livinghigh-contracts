@@ -20,16 +20,25 @@ import {
   CircleDot,
   ChevronDownSquare,
   X,
+  Paperclip,
+  Camera,
 } from "lucide-react";
-import { FieldSettings, FilledBySwitch, boxText, optionProblem, settingsOf } from "./field-settings";
+import { FieldSettings, FilledBySwitch, boxText, fieldRole, optionProblem, rolePatch, settingsOf } from "./field-settings";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { PdfViewer } from "./pdf-preview";
 import { Empty, UnsavedWarning } from "./common";
 import { DataGate } from "./shell";
-import { templateApi } from "@/api/templates";
+import { templateApi, signatureProblem } from "@/api/templates";
 import { authApi } from "@/api/auth";
 import type { TemplateField, FieldType, DataKey } from "@/api/types";
-import { choiceFontSize, clampField, hasSignature, ptToCss } from "@/lib/contracts";
+import { choiceFontSize, clampField, ptToCss } from "@/lib/contracts";
 import { toast } from "sonner";
 const TICK_SIZE = { width: 2, height: 1.45 };
 type Tool = {
@@ -40,6 +49,8 @@ type Tool = {
   defaults?: Partial<TemplateField>;
   /** Staff answer it on the New Contract form (tenant sees it locked). */
   staffFill?: boolean;
+  /** Own engine: the Living High operator's own box (signature, date signed…), not a staff detail. */
+  recipient?: "operator";
   size?: { width: number; height: number };
 };
 // One set of field types (no Number field — money/amounts are plain Text, e.g. "$350 per week"); who fills them is chosen with the "Filled by" picker (like PandaDoc roles).
@@ -73,14 +84,46 @@ const staffTools: Tool[] = [
   staffFill: true,
   defaults: { ...t.defaults, ...(t.defaults?.tickOnly ? { group: "", optionLabel: "", groupMode: "one" as const } : {}) },
 }));
+// Own signing engine only: the tenant uploads ID / takes a live photo; the operator signs too.
+const uploadTools: Tool[] = [
+  { type: "ATTACHMENT", label: "Attachment", size: { width: 35, height: 3.5 }, defaults: { label: "Attachment", maxFiles: 1 } },
+  { type: "PHOTO", label: "Photo", size: { width: 18, height: 14 }, defaults: { label: "Photo" } },
+];
+const operatorSignTools: Tool[] = [
+  { type: "SIGNATURE", label: "Signature", recipient: "operator" },
+  { type: "INITIALS", label: "Initials", recipient: "operator" },
+  { type: "DATE", label: "Date signed", recipient: "operator" },
+  { type: "NAME", label: "Full name", recipient: "operator" },
+];
+// Own signing: one list of box types. Who fills each box is chosen on the box itself ("Who fills this box?").
+// Generic names — rename each box in its settings. One date box only (a date picker).
+const ownTools: Tool[] = [
+  { type: "SIGNATURE", label: "Signature", defaults: { label: "Signature" } },
+  { type: "INITIALS", label: "Initials", defaults: { label: "Initials" } },
+  { type: "NAME", label: "Full name", defaults: { label: "Full name" } },
+  { type: "EMAIL", label: "Email", defaults: { label: "Email" } },
+  { type: "TEXT", label: "Text", defaults: { label: "Text" } },
+  { type: "TEXT", label: "Date", size: { width: 20, height: 3 }, defaults: { label: "Date", dateInput: true } },
+  { type: "DROPDOWN", label: "Dropdown", size: CHOICE_SIZE, defaults: { label: "Dropdown", options: ["Option 1", "Option 2"] } },
+  { type: "RADIO", label: "Radio buttons", size: CHOICE_SIZE, defaults: { label: "Radio buttons", options: ["Option 1", "Option 2"], direction: "horizontal" } },
+  { type: "CHECKBOX", label: "Checkbox", size: { width: 30, height: 4 }, defaults: { label: "Checkbox", options: ["Option 1"], direction: "vertical" } },
+  { type: "CHECKBOX", label: "Tick box", size: TICK_SIZE, defaults: { tickOnly: true, label: "Tick box" } },
+  ...uploadTools, // Attachment, Photo
+];
+function toolsFor(role: "tenant" | "staff", own: boolean): Tool[] {
+  if (own) return ownTools;
+  return role === "tenant" ? tenantTools : staffTools;
+}
+const ALL_TOOLS = [...tenantTools, ...staffTools, ...uploadTools, ...operatorSignTools, ...ownTools];
 const sameTool = (a: Tool, b: Tool) =>
+  a.recipient === b.recipient &&
   a.type === b.type &&
   a.dataKey === b.dataKey &&
   Boolean(a.staffFill) === Boolean(b.staffFill) &&
   Boolean(a.defaults?.tickOnly) === Boolean(b.defaults?.tickOnly) &&
   Boolean(a.defaults?.dateInput) === Boolean(b.defaults?.dateInput);
 /** Filled before sending (contract details or staff answers) rather than by the tenant. */
-const fromContract = (f: TemplateField) => Boolean(f.dataKey || f.staffFill);
+const fromContract = (f: TemplateField) => Boolean(f.dataKey || f.staffFill || f.recipient === "operator");
 const icons: Record<FieldType, typeof PenLine> = {
   NUMBER: Hash,
   CHECKBOX: SquareCheck,
@@ -92,6 +135,8 @@ const icons: Record<FieldType, typeof PenLine> = {
   NAME: UserRound,
   EMAIL: Mail,
   TEXT: Type,
+  ATTACHMENT: Paperclip,
+  PHOTO: Camera,
 };
 /** Waits for templates to load from the backend before opening the editor. */
 export function TemplateEditor({ id }: { id: string }) {
@@ -133,6 +178,8 @@ function TemplateEditorBody({ id }: { id: string }) {
   const [role, setRole] = useState<"tenant" | "staff">("tenant");
   const current = fields.find((f) => f.id === selected);
   const firstOptionProblem = fields.map(optionProblem).find(Boolean) ?? "";
+  const own = template?.engine === "own";
+  const sigProblem = signatureProblem(fields, own ? "own" : "documenso");
   const visiblePage = useCallback((p: number) => setPage(p), []);
   function update(id: string, patch: Partial<TemplateField>) {
     setFields((fs) => fs.map((f) => (f.id === id ? clampField({ ...f, ...patch }) : f)));
@@ -207,8 +254,8 @@ function TemplateEditorBody({ id }: { id: string }) {
     return (
       <Button
         variant="ghost"
-        className={`editor-tool ${tool.dataKey || tool.staffFill ? "text-primary" : "text-tenant"}`}
-        key={`${tool.type}-${tool.dataKey ?? ""}-${tool.staffFill ? "staff" : ""}-${tool.defaults?.tickOnly ? "tick" : ""}-${tool.defaults?.dateInput ? "date" : ""}`}
+        className={`editor-tool ${own ? "text-foreground" : tool.dataKey || tool.staffFill || tool.recipient === "operator" ? "text-operator" : "text-tenant"}`}
+        key={`${tool.type}-${tool.dataKey ?? ""}-${tool.staffFill ? "staff" : ""}-${tool.recipient ?? ""}-${tool.defaults?.tickOnly ? "tick" : ""}-${tool.defaults?.dateInput ? "date" : ""}`}
         draggable
         onDragStart={(e) => {
           e.dataTransfer.setData("application/livinghigh-field", JSON.stringify(tool));
@@ -240,7 +287,7 @@ function TemplateEditorBody({ id }: { id: string }) {
             {dirty ? "Unsaved changes" : `${fields.length} fields`} · Page {page}
           </span>
           <Button
-            disabled={!hasSignature(fields) || Boolean(firstOptionProblem) || saving}
+            disabled={Boolean(sigProblem) || Boolean(firstOptionProblem) || saving}
             onClick={async () => {
               setSaving(true);
               setError("");
@@ -263,6 +310,13 @@ function TemplateEditorBody({ id }: { id: string }) {
         <aside className="editor-panel">
           <div className="editor-group">
             <h3>Add fields</h3>
+            {own ? (
+              <p className="text-[10px] text-muted-foreground mb-3">
+                Click or drag a box onto the PDF. Then click the box and choose <strong>who fills it</strong> —
+                the Tenant or Living High (Operator).
+              </p>
+            ) : (
+            <>
             <p className="text-[10px] text-muted-foreground mb-2">Filled by</p>
             <div className="flex rounded-md border border-border p-0.5 mb-3" role="tablist" aria-label="Who fills the new fields">
               {(["tenant", "staff"] as const).map((r) => (
@@ -274,20 +328,24 @@ function TemplateEditorBody({ id }: { id: string }) {
                   onClick={() => setRole(r)}
                   className={`flex-1 rounded px-2 py-1.5 text-[11px] font-medium transition-colors ${
                     role === r
-                      ? r === "tenant" ? "bg-tenant text-white" : "bg-primary text-primary-foreground"
+                      ? r === "tenant" ? "bg-tenant text-white" : "bg-operator text-white"
                       : "text-muted-foreground hover:bg-muted"
                   }`}
                 >
-                  {r === "tenant" ? "Tenant" : "Staff (before sending)"}
+                  {r === "tenant" ? "Tenant" : own ? "Living High (Operator)" : "Staff (before sending)"}
                 </button>
               ))}
             </div>
             <p className="text-[10px] text-muted-foreground mb-3">
               {role === "tenant"
-                ? "The tenant completes these when signing."
-                : "Staff fill these in on the New Contract form. Printed on the agreement before it’s sent."}
+                ? "The tenant completes these when signing (each tenant fills their own)."
+                : own
+                  ? "Details (rent, bond, dates…) are filled on New Contract or by the Operator in their link. The Operator signs before the tenant."
+                  : "Staff fill these in on the New Contract form. Printed on the agreement before it’s sent."}
             </p>
-            <div className="editor-tools">{(role === "tenant" ? tenantTools : staffTools).map(toolButton)}</div>
+            </>
+            )}
+            <div className="editor-tools">{toolsFor(role, own).map(toolButton)}</div>
           </div>
           {current ? (
             <div className="editor-group">
@@ -310,7 +368,7 @@ function TemplateEditorBody({ id }: { id: string }) {
                 />
               </label>
               )}
-              <FilledBySwitch field={current} onChange={(patch) => update(current.id, patch)} />
+              <FilledBySwitch field={current} own={own} onChange={(patch) => update(current.id, patch)} />
               <FieldSettings
                 field={current}
                 onChange={(patch) => update(current.id, patch)}
@@ -324,7 +382,15 @@ function TemplateEditorBody({ id }: { id: string }) {
                 <div>
                   Page <strong className="text-foreground">{current.page}</strong>
                 </div>
-                <div>{current.dataKey ? "Contract detail" : current.staffFill ? "Staff fill in" : "Tenant fills in"}</div>
+                <div>
+                  {current.dataKey
+                    ? "Contract detail"
+                    : current.staffFill
+                      ? own ? "Living High detail" : "Staff fill in"
+                      : current.recipient === "operator"
+                        ? "Operator signs"
+                        : "Tenant fills in"}
+                </div>
                 <div>Left {current.positionX.toFixed(1)}%</div>
                 <div>Top {current.positionY.toFixed(1)}%</div>
                 <div>Width {current.width.toFixed(1)}%</div>
@@ -360,7 +426,7 @@ function TemplateEditorBody({ id }: { id: string }) {
                     }}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${fromContract(f) ? "bg-primary" : "bg-tenant"}`}
+                      className={`w-1.5 h-1.5 rounded-full ${fromContract(f) ? "bg-operator" : "bg-tenant"}`}
                     />
                     {f.label}
                     <span className="ml-auto text-muted-foreground">p{f.page}</span>
@@ -369,10 +435,10 @@ function TemplateEditorBody({ id }: { id: string }) {
               </div>
             </div>
           )}
-          {!hasSignature(fields) && (
+          {sigProblem && (
             <div className="notice warning">
               <PenLine size={17} />
-              <span>Add at least one tenant Signature box before saving.</span>
+              <span>{sigProblem}</span>
             </div>
           )}
           {firstOptionProblem && (
@@ -409,9 +475,7 @@ function TemplateEditorBody({ id }: { id: string }) {
                       try {
                         const tool = JSON.parse(raw) as Tool;
                         if (
-                          !tenantTools
-                            .concat(staffTools)
-                            .some((t) => sameTool(t, tool))
+                          !ALL_TOOLS.some((t) => sameTool(t, tool))
                         )
                           return;
                         const rect = e.currentTarget.getBoundingClientRect();
@@ -485,6 +549,38 @@ function TemplateEditorBody({ id }: { id: string }) {
                             }
                           }}
                         >
+                          {own && selected === f.id && !f.dataKey && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  className={`field-role-chip ${fieldRole(f)}`}
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => e.stopPropagation()}
+                                  aria-label="Who fills this box"
+                                >
+                                  <span className="dot" />
+                                  {fieldRole(f) === "operator" ? "Operator" : "Tenant"}
+                                  <ChevronDownSquare size={11} />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="start"
+                                // the menu renders in a portal, but React still bubbles events to the field box (which starts a drag)
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                              >
+                                <DropdownMenuLabel className="text-[11px]">Who fills this box?</DropdownMenuLabel>
+                                <DropdownMenuItem onClick={() => update(f.id, rolePatch(f, "operator"))}>
+                                  <span className="role-dot operator" /> Operator <span className="text-muted-foreground text-[11px]">Living High · signer</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => update(f.id, rolePatch(f, "tenant"))}>
+                                  <span className="role-dot tenant" /> Tenant <span className="text-muted-foreground text-[11px]">Occupant · signer</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
                           {!f.tickOnly && <GripVertical size={10} />}
                           <span className="truncate min-w-0">{boxText(f)}</span>
                           {!fromContract(f) && !f.tickOnly && f.type !== "SIGNATURE" && settingsOf(f).required !== false && (

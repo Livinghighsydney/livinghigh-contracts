@@ -22,6 +22,10 @@ import { templateApi } from "@/api/templates";
 import { useResourceVersion } from "@/api/store";
 import { date, time, isComplete, fieldValue } from "@/lib/contracts";
 import { toast } from "sonner";
+import { DocContractPanel } from "./doc-contract-panel";
+import { PeoplePanel, UploadsPanel } from "./people-panel";
+import { authApi } from "@/api/auth";
+import type { ContractEvent } from "@/api/types";
 const eventLabels: Record<string, string> = {
   created: "Contract created",
   sent: "Contract sent",
@@ -34,7 +38,34 @@ const eventLabels: Record<string, string> = {
   cancelled: "Contract cancelled",
   queued: "Queued — Documenso was busy, sending automatically",
   "send failed": "Couldn’t be sent — check the details and send again",
+  declined: "Declined",
+  "code confirmed": "Email code confirmed",
+  "opened from staff app": "Opened from the staff app",
+  "agreed to e-sign": "Agreed to sign electronically",
+  "attachment added": "ID / attachment uploaded",
+  "photo added": "Live photo taken",
+  "link copied": "Signing link copied",
+  "email code turned off": "Email code turned off",
+  "email changed": "Email address changed",
+  "person added": "Person added",
+  "person removed": "Person removed",
+  "copy forwarded": "Copy forwarded (CC added)",
+  "signing passed on": "Signing passed on",
+  "edit suggested": "Edit suggested",
+  "suggestion resolved": "Suggested edit resolved",
+  "approval requested": "Approval requested",
+  approved: "Approved for sending",
+  "not approved": "Not approved",
 };
+/** Own engine: say who — "Opened by Jane Smith", "Signing link emailed – Olivia". */
+function eventTitle(e: ContractEvent): string {
+  const who = e.who;
+  if (!who) return eventLabels[e.type] ?? e.type;
+  if (e.type === "opened") return `Opened by ${who}`;
+  if (e.type === "signed") return `Signed by ${who}`;
+  if (e.type === "declined") return `Declined by ${who}`;
+  return `${eventLabels[e.type] ?? e.type} – ${who}`;
+}
 export function ContractDetail({ id }: { id: string }) {
   useResourceVersion();
   const c = contractApi.get(id);
@@ -54,6 +85,20 @@ export function ContractDetail({ id }: { id: string }) {
   const template = templateApi.get(c.template_key);
   const complete = isComplete(c.status);
   const blanks = template?.fields.filter((f) => f.dataKey && !fieldValue(f, c)) ?? [];
+  const own = c.engine === "own";
+  const me = (c.recipients ?? []).find(
+    (r) => r.role === "operator" && r.email === authApi.staffEmail().toLowerCase() && (r.status === "sent" || r.status === "opened"),
+  );
+  async function signNow() {
+    setBusy("signnow");
+    try {
+      const { path } = await contractApi.signNow(id);
+      window.location.assign(path);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn’t open your part. Try again.");
+      setBusy("");
+    }
+  }
   async function action(a: "send" | "resend" | "cancel") {
     if (!c) return;
     setBusy(a);
@@ -65,8 +110,14 @@ export function ContractDetail({ id }: { id: string }) {
           : a === "send"
             ? contractApi.get(id)?.status === "queued"
               ? "Documenso is busy. The contract is queued and will be sent automatically in a few minutes."
-              : `Contract sent. ${c.tenant_email} will receive the signing link by email.`
-            : `${complete ? "Signed copy" : "Signing link"} emailed to ${c.tenant_email} again.`,
+              : own
+                ? "Contract sent. The Operator signs first, then the tenant gets their link."
+                : `Contract sent. ${c.tenant_email} will receive the signing link by email.`
+            : own
+              ? complete
+                ? "Signed copy emailed to everyone again."
+                : "Signing links emailed again to everyone whose turn it is."
+              : `${complete ? "Signed copy" : "Signing link"} emailed to ${c.tenant_email} again.`,
       );
       setCancel(false);
     } catch (e) {
@@ -91,7 +142,11 @@ export function ContractDetail({ id }: { id: string }) {
       <div className="mb-4">
         <BackLink />
       </div>
-      <PageHeader title={c.tenant_name} eyebrow="Contract details" subtitle={c.property_address}>
+      <PageHeader
+        title={c.kind === "document" ? (c.title ?? c.tenant_name) : c.tenant_name}
+        eyebrow={c.reference ? `Contract · ${c.reference}` : "Contract details"}
+        subtitle={c.kind === "document" ? c.tenant_name : c.property_address}
+      >
         <div className="flex items-center gap-3">
           <Status status={c.status} />
           <Button variant="outline" asChild>
@@ -114,25 +169,33 @@ export function ContractDetail({ id }: { id: string }) {
       )}
       <div className="detail-grid">
         <div>
+          {c.kind === "document" && <DocContractPanel c={c} />}
           <section className="detail-block">
-            <h2 className="section-title">Agreement details</h2>
-            {template ? (
+            <h2 className="section-title">{c.kind === "document" ? "Actions" : "Agreement details"}</h2>
+            {c.kind === "document" ? null : template ? (
               <ContractSummary fields={template.fields} contract={c} templateName={template.name} />
             ) : (
               <Summary contract={c} />
             )}
             <div className="flex flex-wrap gap-3 mt-7">
+              {own && me && (
+                <Button disabled={Boolean(busy)} onClick={() => void signNow()}>
+                  {busy === "signnow" ? <LoaderCircle className="animate-spin" /> : <PenLine />}Fill in &amp; sign now
+                </Button>
+              )}
+              {c.kind !== "document" && (
               <Button variant="outline" onClick={() => setPreview(!preview)}>
                 <FileText />
                 {preview ? "Hide agreement" : "View agreement"}
               </Button>
-              {c.status === "draft" && (
+              )}
+              {c.status === "draft" && !(c.kind === "document" && c.approval_required && c.approval_status !== "approved") && (
                 <Button
                   disabled={Boolean(busy) || blanks.length > 0}
                   onClick={() => void action("send")}
                 >
-                  {busy === "send" ? <LoaderCircle className="animate-spin" /> : <Send />}Send to
-                  tenant
+                  {busy === "send" ? <LoaderCircle className="animate-spin" /> : <Send />}
+                  {own ? "Send" : "Send to tenant"}
                 </Button>
               )}
               {(c.status === "sent" || c.status === "viewed" || complete) && (
@@ -145,7 +208,7 @@ export function ContractDetail({ id }: { id: string }) {
                   {complete ? "Resend signed copy" : "Resend email"}
                 </Button>
               )}
-              {(c.status === "sent" || c.status === "viewed") && (
+              {!own && (c.status === "sent" || c.status === "viewed") && (
                 <Button
                   variant="ghost"
                   disabled={Boolean(busy)}
@@ -165,7 +228,7 @@ export function ContractDetail({ id }: { id: string }) {
                   Check status now
                 </Button>
               )}
-              {(c.status === "sent" || c.status === "viewed" || c.status === "queued") && (
+              {(c.status === "sent" || c.status === "viewed" || c.status === "queued" || (own && c.status === "draft")) && (
                 <Button
                   variant="ghost"
                   className="text-destructive"
@@ -184,7 +247,15 @@ export function ContractDetail({ id }: { id: string }) {
               </p>
             )}
           </section>
-          {complete && (
+          {own && <PeoplePanel contract={c} />}
+          {own && <UploadsPanel contract={c} />}
+          {own && c.status === "completed" && (
+            <div className="notice mb-6">
+              <LoaderCircle size={17} className="animate-spin" />
+              Everyone has signed. Creating the sealed PDF, certificate and audit log…
+            </div>
+          )}
+          {complete && (own ? c.status === "archived" : true) && (
             <section className="detail-block">
               <div className="notice">
                 <Check size={17} />
@@ -218,7 +289,9 @@ export function ContractDetail({ id }: { id: string }) {
                 </Button>
               </div>
               <p className="text-[11px] text-muted-foreground mt-3">
-                Stored in Living High’s own archive, with Documenso’s signing certificate and full audit log.
+                {own
+                  ? "Stored in Living High’s own archive: the digitally sealed agreement, Living High’s certificate of completion and the full audit log."
+                  : "Stored in Living High’s own archive, with Documenso’s signing certificate and full audit log."}
               </p>
             </section>
           )}
@@ -235,7 +308,7 @@ export function ContractDetail({ id }: { id: string }) {
           <div className="timeline">
             {contractApi.events(id).map((event, i) => {
               const Icon =
-                event.type === "opened"
+                event.type === "opened" || event.type === "opened from staff app"
                   ? Eye
                   : event.type === "signed"
                     ? PenLine
@@ -243,7 +316,7 @@ export function ContractDetail({ id }: { id: string }) {
                       ? FileText
                       : event.type === "completed"
                         ? Check
-                        : event.type === "cancelled"
+                        : event.type === "cancelled" || event.type === "declined"
                           ? XCircle
                           : Mail;
               return (
@@ -251,10 +324,14 @@ export function ContractDetail({ id }: { id: string }) {
                   <span className="timeline-icon">
                     <Icon />
                   </span>
-                  <p className="timeline-title">{eventLabels[event.type]}</p>
+                  <p className="timeline-title">{eventTitle(event)}</p>
                   <p className="timeline-time">
                     {date(event.created_at)} · {time(event.created_at)}
+                    {event.by ? ` · by ${event.by}` : ""}
                   </p>
+                  {(event.ip || event.device) && (
+                    <p className="timeline-time">{[event.ip && `IP ${event.ip}`, event.device].filter(Boolean).join(" · ")}</p>
+                  )}
                 </div>
               );
             })}

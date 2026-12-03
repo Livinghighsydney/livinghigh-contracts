@@ -11,6 +11,11 @@ import {
   AlertCircle,
   LoaderCircle,
   ListChecks,
+  Plus,
+  Trash2,
+  Eye,
+  Building2,
+  PenLine,
 } from "lucide-react";
 import {
   ContractSummary,
@@ -26,15 +31,22 @@ import { Button } from "@/components/ui/button";
 import { PageHeader, Status, Empty, UnsavedWarning } from "./common";
 import { PdfPreview } from "./pdf-preview";
 import { templateApi } from "@/api/templates";
-import { contractApi, SendError } from "@/api/contracts";
+import { contractApi, SendError, type PersonIn } from "@/api/contracts";
+import { authApi } from "@/api/auth";
 import type { Contract, DataKey, TemplateField } from "@/api/types";
 import { useResourceVersion } from "@/api/store";
 import { fieldValue, validateDetails } from "@/lib/contracts";
 import { toast } from "sonner";
+import { NewDocContract } from "./new-doc-contract";
+import { TemplatePicker } from "./template-picker";
+import { hasModule } from "@/api/modules";
 type Details = Omit<
   Contract,
-  "id" | "status" | "template_key" | "created_by" | "created_at" | "updated_at"
+  | "id" | "status" | "template_key" | "created_by" | "created_at" | "updated_at" | "engine" | "reference" | "completed_at" | "recipients"
+  | "kind" | "title" | "template_id" | "approval_status" | "approval_required" | "approval_by" | "approval_note" | "suggestions" | "variables" | "sent_at"
 >;
+type Person = { name: string; email: string };
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const initial: Details = {
   tenant_name: "",
   tenant_email: "",
@@ -71,11 +83,22 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  // Own signing: Operator (Living High manager, default = me) signs first, then the tenant(s). Viewers = CC.
+  const [operator, setOperator] = useState<Person>({ name: authApi.staffName(), email: authApi.staffEmail() });
+  const [moreTenants, setMoreTenants] = useState<Person[]>(
+    original?.recipients?.filter((r) => r.role === "tenant" && r.slot > 1).map((r) => ({ name: r.name, email: r.email })) ?? [],
+  );
+  const [viewers, setViewers] = useState<Person[]>(
+    original?.recipients?.filter((r) => r.role === "viewer").map((r) => ({ name: r.name, email: r.email })) ?? [],
+  );
   // Always work from the latest version of the templates (they may have just been edited).
   useEffect(() => {
     void templateApi.refresh();
   }, []);
-  const templates = templateApi.list().filter((t) => t.status === "ready");
+  const templates = templateApi
+    .list()
+    .filter((t) => t.status === "ready")
+    .filter((t) => (t.kind === "document" ? hasModule("editor_sending") : t.engine !== "own" || hasModule("own_signing")));
   const template = templateApi.get(key);
   const allFields = template?.fields ?? [];
   // The form mirrors the template: its fields, its labels, in document order.
@@ -83,6 +106,17 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
   const labels = detailLabels(allFields);
   const used = new Set(items.flatMap((i) => (i.kind === "detail" ? [i.key] : [])));
   const blanks = allFields.filter((f) => f.dataKey && !fieldValue(f, details));
+  const own = template?.engine === "own";
+  const iAmOperator = own && operator.email.trim().toLowerCase() === authApi.staffEmail().toLowerCase();
+  const people = (): PersonIn[] =>
+    own
+      ? [
+          { role: "operator", ...operator },
+          { role: "tenant", name: details.tenant_name, email: details.tenant_email },
+          ...moreTenants.map((t) => ({ role: "tenant" as const, ...t })),
+          ...viewers.map((v) => ({ role: "viewer" as const, ...v })),
+        ]
+      : [];
   // Pre-selected options from the template editor, unless staff changed them.
   const answers: Answers = { ...defaultAnswers(allFields), ...(details.custom_values ?? {}) };
   const setAnswer = (id: string, value: string | string[]) => {
@@ -94,15 +128,30 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
       ...details,
       [name]: name === "weekly_rent" || name === "bond_amount" ? Number(value) : value,
     });
-  async function submit(status: "draft" | "sent") {
+  async function submit(status: "draft" | "sent", signNow = false) {
     if (!template || busy) return;
     setBusy(true);
     try {
       const c = await contractApi.create(
         { ...details, custom_values: answers, template_key: key, status },
         { subject: subject || "Your agreement from Living High", message },
+        people(),
       );
       setSaved(true);
+      if (own && status === "sent") {
+        if (signNow) {
+          const { path } = await contractApi.signNow(c.id);
+          window.location.assign(path);
+          return;
+        }
+        toast.success(
+          iAmOperator
+            ? "Contract sent. Open it and click “Fill in & sign now” — the tenant gets their link after you sign."
+            : `Contract sent. ${operator.name} fills in the details and signs first, then the tenant gets their link.`,
+        );
+        void navigate({ to: "/contracts/$id", params: { id: c.id } });
+        return;
+      }
       toast.success(
         status === "sent"
           ? c.status === "queued"
@@ -128,10 +177,24 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
   }
   function next() {
     if (step === 2) {
-      const custom = Object.fromEntries(
-        Object.entries(validateAnswers(allFields, answers)).map(([k, v]) => [`custom:${k}`, v]),
-      );
-      const e = { ...validateDetails(details, used, labels), ...custom };
+      // Own signing: blanks are fine — the Operator can finish the details in their link.
+      const custom = own
+        ? {}
+        : Object.fromEntries(
+            Object.entries(validateAnswers(allFields, answers)).map(([k, v]) => [`custom:${k}`, v]),
+          );
+      const e: Record<string, string> = { ...validateDetails(details, used, labels), ...custom };
+      if (own) {
+        if (!operator.name.trim()) e["operator_name"] = "Enter the operator’s name.";
+        if (!EMAIL.test(operator.email.trim())) e["operator_email"] = "Enter the operator’s email.";
+        const all = [...moreTenants.map((t, i) => ["tenant", i, t] as const), ...viewers.map((v, i) => ["viewer", i, v] as const)];
+        for (const [role, i, x] of all) {
+          if (!x.name.trim()) e[`${role}_${i}_name`] = "Enter a name.";
+          if (!EMAIL.test(x.email.trim())) e[`${role}_${i}_email`] = "Enter a valid email.";
+        }
+        const tenantEmails = [details.tenant_email, ...moreTenants.map((t) => t.email)].map((x) => x.trim().toLowerCase());
+        if (new Set(tenantEmails).size !== tenantEmails.length) e["tenant_0_email"] = "Each tenant needs their own email address.";
+      }
       setErrors(e);
       if (Object.keys(e).length) return;
     }
@@ -305,7 +368,7 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
         }
       />
       <div className="stepper" aria-label="Contract progress">
-        {["Choose template", "Tenant details", "Review & send"].map((s, i) => (
+        {["Choose template", own ? "Details & people" : "Tenant details", "Review & send"].map((s, i) => (
           <div key={s} className="contents">
             {i > 0 && <div className="step-line" />}
             <div
@@ -320,37 +383,7 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
       </div>
       {step === 1 && (
         <>
-          <div className="template-grid">
-            {templates.map((t) => (
-              <div
-                key={t.id}
-                role="radio"
-                aria-checked={key === t.template_key}
-                tabIndex={0}
-                className={`template-card cursor-pointer ${key === t.template_key ? "is-selected" : ""}`}
-                onClick={() => setKey(t.template_key)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setKey(t.template_key);
-                  }
-                }}
-              >
-                <div className="flex justify-between">
-                  <div className="template-document">
-                    <FileText />
-                  </div>
-                  {key === t.template_key && <Check size={18} className="text-primary" />}
-                </div>
-                <h3>{t.name}</h3>
-                <p>{t.description}</p>
-                <div className="flex justify-between items-center mt-auto">
-                  <Status status={t.status} />
-                  <span className="text-[11px] text-muted-foreground">{t.field_count} fields</span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <TemplatePicker templates={templates} selected={key} onSelect={setKey} onContinue={next} />
           {!templates.length && (
             <Empty
               title="No ready templates"
@@ -361,22 +394,97 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
           )}
         </>
       )}
-      {step === 2 && (
+      {step >= 2 && template?.kind === "document" && <NewDocContract template={template} onBack={() => setStep(1)} />}
+      {step === 2 && template?.kind !== "document" && (
         <div className="form-layout">
           <div className="notice">
             <FileText size={16} />
             {template?.name ?? "Choose a ready template before sending."}
           </div>
+          {own && (
+            <div className="form-group">
+              <h2>
+                <Building2 size={17} />
+                Operator (Living High)
+              </h2>
+              <p className="text-[11px] text-muted-foreground -mt-2 mb-4">
+                Fills in the agreement details and signs first. Then the tenant gets their link.
+              </p>
+              <div className="form-grid">
+                <PersonInputs
+                  value={operator}
+                  onChange={setOperator}
+                  errors={{ name: errors["operator_name"], email: errors["operator_email"] }}
+                />
+              </div>
+            </div>
+          )}
           <div className="form-group">
             <h2>
               <UserRound size={17} />
-              Tenant
+              {own ? "Tenant 1" : "Tenant"}
             </h2>
             <div className="form-grid">
               {field("Full name", "tenant_name", "text", false, "e.g. Sophie Williams", "Needed to send the signing link")}
               {field("Email address", "tenant_email", "email", false, "e.g. sophie@email.com", "The signing link is sent here")}
             </div>
+            {own &&
+              moreTenants.map((t, i) => (
+                <div key={i} className="mt-5">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm font-semibold">Tenant {i + 2}</p>
+                    <Button variant="ghost" size="sm" onClick={() => setMoreTenants(moreTenants.filter((_, j) => j !== i))}>
+                      <Trash2 /> Remove
+                    </Button>
+                  </div>
+                  <div className="form-grid">
+                    <PersonInputs
+                      value={t}
+                      onChange={(v) => setMoreTenants(moreTenants.map((x, j) => (j === i ? v : x)))}
+                      errors={{ name: errors[`tenant_${i}_name`], email: errors[`tenant_${i}_email`] }}
+                    />
+                  </div>
+                </div>
+              ))}
+            {own && (
+              <Button variant="outline" size="sm" className="mt-4" onClick={() => setMoreTenants([...moreTenants, { name: "", email: "" }])}>
+                <Plus /> Add another tenant
+              </Button>
+            )}
+            {own && errors["tenant_0_email"] && <p className="field-error mt-2">{errors["tenant_0_email"]}</p>}
           </div>
+          {own && (
+            <div className="form-group">
+              <h2>
+                <Eye size={17} />
+                Viewers (CC) <small className="font-normal text-muted-foreground">Optional</small>
+              </h2>
+              <p className="text-[11px] text-muted-foreground -mt-2 mb-4">
+                e.g. someone from the tenant’s university. They can see the agreement and get the signed copy, but
+                can’t change or sign anything.
+              </p>
+              {viewers.map((v, i) => (
+                <div key={i} className="mb-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm font-semibold">Viewer {i + 1}</p>
+                    <Button variant="ghost" size="sm" onClick={() => setViewers(viewers.filter((_, j) => j !== i))}>
+                      <Trash2 /> Remove
+                    </Button>
+                  </div>
+                  <div className="form-grid">
+                    <PersonInputs
+                      value={v}
+                      onChange={(x) => setViewers(viewers.map((y, j) => (j === i ? x : y)))}
+                      errors={{ name: errors[`viewer_${i}_name`], email: errors[`viewer_${i}_email`] }}
+                    />
+                  </div>
+                </div>
+              ))}
+              <Button variant="outline" size="sm" onClick={() => setViewers([...viewers, { name: "", email: "" }])}>
+                <Plus /> Add viewer
+              </Button>
+            </div>
+          )}
           {items.length > 0 && (
             <div className="form-group">
               <h2>
@@ -384,8 +492,9 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
                 {template?.name ? `${template.name} details` : "Agreement details"}
               </h2>
               <p className="text-[11px] text-muted-foreground -mt-2 mb-4">
-                In the same order as on the agreement. Printed on it before sending — the tenant can see these but
-                can’t change them.
+                {own
+                  ? "In the same order as on the agreement. Fill in what you know — the Operator can complete or change these before signing. The tenant can see them but can’t change them."
+                  : "In the same order as on the agreement. Printed on it before sending — the tenant can see these but can’t change them."}
               </p>
               <div className="form-grid">
                 {items.map((item) =>
@@ -400,7 +509,7 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
           )}
         </div>
       )}
-      {step === 3 && template && (
+      {step === 3 && template && template.kind !== "document" && (
         <div className="review-grid">
           <PdfPreview template={template} contract={{ ...details, custom_values: answers }} />
           <div>
@@ -436,13 +545,34 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
               </label>
             </div>
             <div className="flex flex-col gap-3 mt-6">
+              {own && (
+                <div className="rounded-md border border-border p-3 text-xs">
+                  <p className="font-semibold mb-1">Signing order</p>
+                  <ol className="list-decimal pl-4 text-muted-foreground space-y-0.5">
+                    <li>{operator.name || "Operator"} (Living High) — completes details and signs</li>
+                    <li>
+                      {[details.tenant_name || "Tenant", ...moreTenants.map((t) => t.name || "Tenant")].join(", ")} — fill
+                      in their part, upload ID and sign
+                    </li>
+                  </ol>
+                  {viewers.length > 0 && (
+                    <p className="mt-1 text-muted-foreground">Viewers: {viewers.map((v) => v.name).join(", ")}</p>
+                  )}
+                </div>
+              )}
+              {own && iAmOperator && (
+                <Button disabled={busy} onClick={() => void submit("sent", true)} className="h-auto min-h-10">
+                  {busy ? <LoaderCircle className="animate-spin" /> : <PenLine />}Send &amp; fill in / sign now
+                </Button>
+              )}
               <Button
+                variant={own && iAmOperator ? "outline" : "default"}
                 disabled={busy || blanks.length > 0}
                 onClick={() => void submit("sent")}
                 className="h-auto min-h-10 whitespace-normal break-all"
               >
-                {busy ? <LoaderCircle className="animate-spin" /> : <Send />}Send to{" "}
-                {details.tenant_email}
+                {busy ? <LoaderCircle className="animate-spin" /> : <Send />}
+                {own ? (iAmOperator ? "Send — I’ll sign later" : `Send to ${operator.email}`) : <>Send to {details.tenant_email}</>}
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => void submit("draft")}>
                 <Save />
@@ -455,6 +585,7 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
           </div>
         </div>
       )}
+      {!(step >= 2 && template?.kind === "document") && (
       <div className="form-actions">
         <Button
           variant="outline"
@@ -474,6 +605,37 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
           </Button>
         )}
       </div>
+      )}
     </main>
+  );
+}
+
+function PersonInputs({
+  value,
+  onChange,
+  errors,
+}: {
+  value: Person;
+  onChange: (v: Person) => void;
+  errors: { name?: string | undefined; email?: string | undefined };
+}) {
+  return (
+    <>
+      <label className="field">
+        Full name
+        <input value={value.name} onChange={(e) => onChange({ ...value, name: e.target.value })} aria-invalid={Boolean(errors.name)} />
+        {errors.name && <span className="field-error">{errors.name}</span>}
+      </label>
+      <label className="field">
+        Email address
+        <input
+          type="email"
+          value={value.email}
+          onChange={(e) => onChange({ ...value, email: e.target.value })}
+          aria-invalid={Boolean(errors.email)}
+        />
+        {errors.email && <span className="field-error">{errors.email}</span>}
+      </label>
+    </>
   );
 }

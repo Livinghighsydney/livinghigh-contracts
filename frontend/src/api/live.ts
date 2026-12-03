@@ -1,6 +1,7 @@
 import { API_BASE, http } from "./http";
 import { contractApi } from "./contracts";
 import { templateApi } from "./templates";
+import { libraryApi } from "./library";
 
 /**
  * Live updates: the backend pushes "contract.updated" over a WebSocket the moment a contract
@@ -60,7 +61,7 @@ async function open() {
     try {
       const msg = JSON.parse(String(e.data)) as { type?: string };
       if (msg.type === "contract.updated") refreshSoon();
-      else if (msg.type === "templates.updated") void templateApi.refresh(); // a template was saved/added/removed
+      else if (msg.type === "templates.updated") void libraryApi.refreshAll(); // a template/folder/content item changed
     } catch {
       /* ignore */
     }

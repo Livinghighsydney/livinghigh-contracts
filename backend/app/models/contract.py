@@ -21,6 +21,11 @@ class Contract(Model):
     template_version = fields.CharField(max_length=50, default="1")
     status = fields.CharEnumField(ContractStatus, default=ContractStatus.DRAFT)
     documenso_envelope_id = fields.CharField(max_length=255, null=True)
+    # "documenso" = old contracts (finish in Documenso); "own" = our signing engine (ROADMAP Phase 13).
+    engine = fields.CharField(max_length=20, default="documenso")
+    # Human document ID shown on the certificate/verify page: LH-20261130-6F2A9C (utils/reference.py).
+    reference = fields.CharField(max_length=32, unique=True, null=True)
+    completed_at = fields.DatetimeField(null=True)
 
     tenant_name = fields.CharField(max_length=255)
     tenant_email = fields.CharField(max_length=255)
@@ -36,6 +41,21 @@ class Contract(Model):
     send_subject = fields.CharField(max_length=255, null=True)
     send_message = fields.TextField(null=True)
     next_send_at = fields.DatetimeField(null=True)
+
+    # ---- editor templates (ROADMAP 14.8) ----
+    # Frozen copy of the template at creation: {"content": TipTap JSON, "page_settings": {...}}. Staff can still
+    # edit it while the contract is a draft; after sending it never changes (it's what everyone signs).
+    doc = fields.JSONField(null=True)
+    template_id = fields.UUIDField(null=True)
+    title = fields.CharField(max_length=255, null=True)  # document name shown to recipients
+    variables = fields.JSONField(default=dict)  # custom variable values: {"Tenant.Outstanding": "$120"}
+    approval_status = fields.CharField(max_length=20, null=True)  # pending | approved | rejected
+    approval_by = fields.CharField(max_length=255, null=True)
+    approval_at = fields.DatetimeField(null=True)
+    approval_note = fields.TextField(null=True)
+    suggestions = fields.JSONField(default=list)  # recipients' suggested edits [{id, by, text, quote, at, resolved_by, resolved_at}]
+    attachments = fields.JSONField(default=list)  # template attachments copied at creation [{id, name, storage_key, ...}]
+    sent_at = fields.DatetimeField(null=True)
 
     created_by = fields.CharField(max_length=255)  # display name at creation time
     # Who owns the contract. Members only see their own; Admins/Managers see all.

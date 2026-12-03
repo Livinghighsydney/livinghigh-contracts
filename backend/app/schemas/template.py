@@ -15,9 +15,15 @@ class TemplateSummary(BaseModel):
     pdf_storage_key: str | None
     fields_json: list
     recipient_map: dict
+    engine: str = "documenso"
+    kind: str = "pdf"
+    doc_field_count: int = 0  # editor templates: fields placed on the document
+    folder_id: UUID | None = None
+    archived_at: datetime | None = None
     is_active: bool
     created_by: str
     created_at: datetime
+    updated_at: datetime | None = None
 
 
 # Contract details that a "data box" can show. Filled in automatically when a contract is sent.
@@ -30,7 +36,15 @@ DataKey = Literal[
 FieldType = Literal[
     "SIGNATURE", "INITIALS", "DATE", "NAME", "EMAIL", "TEXT",
     "NUMBER", "CHECKBOX", "RADIO", "DROPDOWN",
+    "ATTACHMENT", "PHOTO",  # own engine only: file upload (e.g. ID) and live camera photo
 ]
+UPLOAD_TYPES = {"ATTACHMENT", "PHOTO"}
+
+
+class ShowIf(BaseModel):
+    """Show this field only when another field (same person) has this answer."""
+    field: str = Field(max_length=64)
+    equals: str = Field(max_length=100)
 CHOICE_TYPES = {"CHECKBOX", "RADIO", "DROPDOWN"}
 STAFF_TYPES = {"TEXT", "NUMBER", "CHECKBOX", "RADIO", "DROPDOWN"}
 
@@ -43,7 +57,10 @@ class TemplateFieldIn(BaseModel):
     positionY: float = Field(ge=0, le=100)
     width: float = Field(gt=0, le=100)
     height: float = Field(gt=0, le=100)
-    recipient: Literal["tenant"] = "tenant"
+    # Who fills it: "tenant" or "operator" (Living High manager). Staff fields always belong to the operator.
+    recipient: Literal["tenant", "operator"] = "tenant"
+    showIf: ShowIf | None = None
+    maxFiles: int | None = Field(default=None, ge=1, le=5)  # ATTACHMENT: how many files (e.g. ID front + back)
     # Set only for data boxes (type TEXT). The box becomes read-only and is pre-filled.
     dataKey: DataKey | None = None
     # Staff answer this field on the New Contract form; the tenant sees it read-only.
@@ -58,8 +75,10 @@ class TemplateFieldIn(BaseModel):
     linkTo: str | None = Field(default=None, max_length=64)
     # Staff fields: prefilled, but the tenant may still change the answer when signing.
     tenantEditable: bool = False
-    # Staff Text field answered with a date picker (stored + printed as dd/mm/yyyy).
+    # Text field answered with a date picker (stored + printed as dd/mm/yyyy), e.g. date of birth.
     dateInput: bool = False
+    # White background behind the answer — hides old text printed on the PDF (e.g. "[Document.CreatedDate]").
+    whiteout: bool = False
 
     # ---- Field settings (PandaDoc-style "Properties") ----
     label: str | None = Field(default=None, max_length=100)
@@ -82,12 +101,20 @@ class TemplateFieldIn(BaseModel):
             raise ValueError("Staff fields can be Text, Number, Checkbox, Radio buttons or Dropdown")
         if self.type == "SIGNATURE":
             self.required = True  # a contract without a signature makes no sense
+        if self.type in UPLOAD_TYPES and (self.staffFill or self.dataKey or self.tickOnly):
+            raise ValueError("Attachment and Live photo fields are filled in by the signer")
+        if self.staffFill or self.dataKey:
+            self.recipient = "operator"  # staff details are the operator's part of the agreement
+        if self.type != "ATTACHMENT":
+            self.maxFiles = None
+        elif not self.maxFiles:
+            self.maxFiles = 1
         if not self.staffFill or self.tickOnly:
             self.linkTo = None
             self.tenantEditable = False
         if not self.tickOnly:
             self.showText = False
-        if not (self.staffFill and self.type == "TEXT"):
+        if self.type != "TEXT" or self.dataKey:
             self.dateInput = False
         if self.tickOnly:
             if self.type != "CHECKBOX":
@@ -125,6 +152,17 @@ class FieldSaveRequest(BaseModel):
     @model_validator(mode="after")
     def check_links(self) -> "FieldSaveRequest":
         by_id = {f.id: f for f in self.fields}
+        for f in self.fields:
+            if not f.showIf:
+                continue
+            target = by_id.get(f.showIf.field)
+            name = f.label or f.type.title()
+            if not target or target.id == f.id or target.recipient != f.recipient:
+                raise ValueError(f"“{name}”: “Show only if” must point to another field filled in by the same person")
+            if target.type not in ("RADIO", "DROPDOWN", "CHECKBOX") or target.tickOnly:
+                raise ValueError(f"“{name}”: “Show only if” works with Radio buttons, Dropdown or Checkbox questions")
+            if f.showIf.equals not in (target.options or []):
+                raise ValueError(f"“{name}”: “Show only if” answer must be one of “{target.label or target.type.title()}” options")
         for f in self.fields:
             if not f.linkTo:
                 continue

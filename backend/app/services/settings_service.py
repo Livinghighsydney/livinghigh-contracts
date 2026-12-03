@@ -18,6 +18,10 @@ async def load() -> None:
         _cache[s.key] = s.value
 
 
+def get(key: str) -> str | None:
+    return _cache.get(key)
+
+
 def sender_name() -> str:
     return _cache.get("sender_name") or settings.email_from_name
 
