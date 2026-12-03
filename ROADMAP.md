@@ -37,7 +37,7 @@ Last updated: 2026-12-03
 - [x] Forms: public link → name + email → code → own copy to sign; new switch `forms` (2026-12-03)
 - [x] Staff emails (signed, declined, edit suggested, approval) · forgot password · show/hide password · retry of failed signed-copy emails · reminders for uploaded-PDF contracts (Settings, off by default) (2026-12-03)
 - [x] Error alerts by email (`ALERT_EMAILS`, else the people who may switch modules) · `docs/staff-guide.md` · `docs/handover.md` (2026-12-03)
-- [ ] **Deploy all of this** (built and tested on the dev database 2026-12-03; waits for the user's go)
+- [x] All of this is live, backend + website (2026-12-03); `forms` starts switched off
 
 **E. Clean-up**
 - [ ] Remove Documenso (code, webhook, env vars, paid plan) when the 2 open live contracts are finished and `own_signing` is on
@@ -78,7 +78,7 @@ These parts **work and were tested locally, but are hidden** until the user asks
 - [x] Switches live (backend + website) and the switch account created in the live database; all four modules still off (2026-12-03)
 - [ ] Make the GitHub repo private, then push to `main`
 
-### Found in code review (2026-12-03) — all fixed and tested on the dev database (2026-12-03), not deployed yet
+### Found in code review (2026-12-03) — all fixed, tested on the dev database and live (2026-12-03)
 - [x] 1. Masked answers: the other people and the PDF only see dots; staff read them on the contract page (Private answers → Show)
 - [x] 2. A change after approval needs a new approval
 - [x] 3. "Request approval" now really sends by itself once approved
