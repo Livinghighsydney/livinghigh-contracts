@@ -105,7 +105,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      // ?v= makes browsers drop the old tab icon they remember
+      { rel: "icon", href: "/favicon.ico?v=2", sizes: "16x16 32x32 48x48", type: "image/x-icon" },
+      { rel: "icon", href: "/icon-living-high.png", sizes: "192x192", type: "image/png" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
   shellComponent: RootShell,
