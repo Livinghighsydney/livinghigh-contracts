@@ -18,7 +18,7 @@ from app.models.contract import Contract, ContractStatus
 from app.models.recipient import Recipient, Upload
 from app.models.template import Template
 from app.models.user import User
-from app.services import audit, doc_contract_service as doc, email_service, field_rules, storage, template_service
+from app.services import audit, doc_contract_service as doc, email_service, field_rules, notify_service, storage, template_service
 from app.utils import link_crypto
 from app.utils.hashing import sha256_hex
 from app.utils.security import new_token, token_hash
@@ -43,6 +43,14 @@ _ALLOWED = {
 _EXT = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
         "image/heic": ".heic", "image/heif": ".heif"}
 _KIND_FOR_TYPE = {"ATTACHMENT": "attachment", "PHOTO": "photo", "SIGNATURE": "signature", "INITIALS": "initials"}
+
+
+_contract_locks: dict[str, asyncio.Lock] = {}
+
+
+def _contract_lock(contract_id) -> asyncio.Lock:
+    """Signing, sending and "Edit & resend" never run at the same time for one contract (the API is one process)."""
+    return _contract_locks.setdefault(str(contract_id), asyncio.Lock())
 
 
 class SigningError(ValueError):
@@ -117,7 +125,11 @@ async def send(contract: Contract, actor: User, subject: str | None = None, mess
     from app.services import contract_service
 
     if contract.doc:
-        return await _send_doc(contract, actor, subject, message)
+        async with _contract_lock(contract.id):
+            await contract.refresh_from_db()
+            if contract.status != ContractStatus.DRAFT:  # e.g. approved and sent by someone else a moment ago
+                raise SigningError("This contract has already been sent.")
+            return await _send_doc(contract, actor, subject, message)
 
     tmpl = await Template.get_or_none(template_key=contract.template_key, is_active=True)
     if not tmpl or tmpl.engine != "own" or not tmpl.pdf_storage_key:
@@ -168,9 +180,13 @@ async def _send_doc(contract: Contract, actor: User, subject: str | None, messag
         raise SigningError("Add at least one person who signs.")
     # A Living High staff role with nothing to fill or sign just follows along (gets the signed copy).
     for r in signers:
+        # "Edit & resend": everyone starts again on the new version; answers to boxes that still exist are kept.
+        r.status = "waiting"
+        r.consent_at = r.opened_at = None
+        await _keep_valid_answers(contract, r)
         if r.role == "operator" and not doc.fields_for_recipient(contract, r):
             r.status = "viewer"
-            await r.save(update_fields=["status"])
+        await r.save(update_fields=["status", "consent_at", "opened_at", "values"])
     wf = doc.workflow(contract)
     contract.status = ContractStatus.SENT
     contract.sent_at = _now()
@@ -185,6 +201,56 @@ async def _send_doc(contract: Contract, actor: User, subject: str | None, messag
         if r.status == "viewer":
             await _email_quietly(contract, r)
     await advance(contract)
+    contract_service._notify(contract)
+    notify_service.automations(contract, "sent")
+    return contract
+
+
+async def _keep_valid_answers(contract: Contract, r: Recipient) -> None:
+    if not r.values:
+        return
+    fields = {f["id"]: f for f in doc.fields_for_recipient(contract, r)}
+    kept = {}
+    for key, v in r.values.items():
+        try:
+            if key in fields and (cleaned := field_rules.clean_value(fields[key], v)) is not None:
+                kept[key] = cleaned
+        except ValueError:
+            pass
+    used = {x for v in kept.values() for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)}
+    for u in await Upload.filter(recipient=r, replaced=False):
+        if str(u.id) not in used:
+            u.replaced = True
+            await u.save(update_fields=["replaced"])
+    r.values = kept
+
+
+async def reopen(contract: Contract, actor: User) -> Contract:
+    """"Edit & resend": take a sent document back to a draft, as long as nobody has signed. Old links only say that
+    the document is being updated; sending again gives everyone a new link."""
+    from app.services import contract_service
+
+    async with _contract_lock(contract.id):
+        await contract.refresh_from_db()
+        if not contract.doc:
+            raise SigningError("Only documents made in the editor can be changed after sending.")
+        if contract.status not in (ContractStatus.SENT, ContractStatus.VIEWED):
+            raise SigningError("Only a contract that is out for signing can be taken back.")
+        people = await Recipient.filter(contract=contract)
+        if any(r.status == "signed" for r in people):
+            raise SigningError("Someone has already signed, so this document can't change. Cancel it and make a new one.")
+        contract.status = ContractStatus.DRAFT
+        contract.sent_at = None
+        contract.approval_status = contract.approval_by = contract.approval_at = contract.approval_note = None
+        contract.send_on_approval = False
+        await contract.save(update_fields=["status", "sent_at", "approval_status", "approval_by", "approval_at",
+                                           "approval_note", "send_on_approval", "updated_at"])
+        for r in people:
+            r.session_hash = r.otp_hash = r.consent_at = None
+            if r.role != "viewer":
+                r.status = "waiting"
+            await r.save(update_fields=["session_hash", "otp_hash", "consent_at", "status"])
+        await audit.log(contract.id, "contract.reopened", {}, actor=actor.name)
     contract_service._notify(contract)
     return contract
 
@@ -348,6 +414,7 @@ async def mark_opened(r: Recipient, contract: Contract, ip: str, device: str) ->
     if r.role == "tenant" and contract.status == ContractStatus.SENT:
         contract.status = ContractStatus.VIEWED
         await contract.save(update_fields=["status", "updated_at"])
+        notify_service.automations(contract, "viewed")
     contract_service._notify(contract)
 
 
@@ -552,6 +619,16 @@ async def remove_upload(r: Recipient, contract: Contract, upload_id: str, cookie
 
 async def finish(r: Recipient, contract: Contract, tmpl: Template, cookie: str | None, ip: str, device: str) -> bool:
     """Sign. Checks every required, visible box. Returns True if this completed the contract."""
+    async with _contract_lock(contract.id):
+        # Read again inside the lock: staff may have taken the document back while the person was pressing Finish.
+        await contract.refresh_from_db()
+        await r.refresh_from_db()
+        done = await _finish(r, contract, tmpl, cookie, ip, device)
+    notify_service.signed(contract, r, completed=done)
+    return done
+
+
+async def _finish(r: Recipient, contract: Contract, tmpl: Template, cookie: str | None, ip: str, device: str) -> bool:
     from app.services import contract_service
 
     _check_can_act(r, contract, cookie)
@@ -599,6 +676,7 @@ async def decline(r: Recipient, contract: Contract, reason: str, cookie: str | N
     contract.status = ContractStatus.REJECTED
     await contract.save(update_fields=["status", "updated_at"])
     contract_service._notify(contract)
+    notify_service.declined(contract, r)
 
 
 # ---------------- what the signing page sees ----------------
@@ -611,6 +689,7 @@ async def page_data(r: Recipient, contract: Contract, tmpl: Template, cookie: st
         "reference": contract.reference, "name": r.name, "email_hint": mask_email(r.email),
         "needs_code": needs_session(r) and st in ("sign", "signed") and not session_ok(r, cookie),
         "consent_text": CONSENT_TEXT, "consented": bool(r.consent_at),
+        "updating": contract.status == ContractStatus.DRAFT,  # taken back with "Edit & resend"
     }
     if base["needs_code"] or st == "closed":
         return base
@@ -667,6 +746,8 @@ def _public_value(f: dict, values: dict):
     v = values.get(f["id"])
     if f["type"] in field_rules.UPLOAD_TYPES:
         return bool(v)
+    if f.get("masked") and v not in (None, ""):
+        return doc.MASK
     return v
 
 
@@ -696,6 +777,8 @@ async def update_recipient(contract: Contract, r: Recipient, actor: User, *, nam
     if require_code is not None:
         r.require_code = require_code
     await r.save(update_fields=["name", "email", "require_code"])
+    if contract.doc and contract.status == ContractStatus.DRAFT and (name or changed_email):
+        await doc.reset_approval(contract, actor)
     if changed_email:
         await audit.log(contract.id, "recipient.email_changed", {"role": r.role}, recipient_id=r.id, actor=actor.name)
         if contract.status not in (ContractStatus.DRAFT,):
@@ -715,9 +798,21 @@ async def add_recipient(contract: Contract, actor: User, role: str, name: str, e
     email = email.strip().lower()
     if await Recipient.filter(contract=contract, role=role, email=email).exists():
         raise SigningError(f"{email} is already a {ROLE_LABEL[role]} on this contract.")
-    slot = await Recipient.filter(contract=contract, role=role).count() + 1
+    extra = {}
+    if contract.doc:
+        extra = {"role_name": "CC", "sign_order": 99}
+        if role != "viewer":
+            if contract.status != ContractStatus.DRAFT:
+                raise SigningError("This document is already out for signing. Use “Edit & resend” first, then add the person.")
+            new_role = doc.add_person_role(contract, "staff" if role == "operator" else "signer")
+            await contract.save(update_fields=["doc", "updated_at"])
+            extra = {"role_id": new_role["id"], "role_name": new_role["name"], "sign_order": new_role["order"]}
+        if contract.status == ContractStatus.DRAFT:
+            await doc.reset_approval(contract, actor)
+    last = await Recipient.filter(contract=contract, role=role).order_by("-slot").first()
+    slot = (last.slot if last else 0) + 1
     r = await Recipient.create(contract=contract, role=role, slot=slot, name=name.strip(), email=email,
-                               status="viewer" if role == "viewer" else "waiting")
+                               status="viewer" if role == "viewer" else "waiting", **extra)
     await audit.log(contract.id, "recipient.added", {"role": role, "slot": slot}, recipient_id=r.id, actor=actor.name)
     if contract.status != ContractStatus.DRAFT:
         await _issue_token(r)
@@ -734,6 +829,13 @@ async def remove_recipient(contract: Contract, r: Recipient, actor: User) -> Non
     others = await Recipient.filter(contract=contract, role=r.role).exclude(id=r.id).count()
     if r.role in SIGNER_ROLES and others == 0:
         raise SigningError(f"A contract needs at least one {ROLE_LABEL[r.role]}.")
+    if contract.doc and r.role_id and r.role != "viewer":
+        if contract.status != ContractStatus.DRAFT:
+            raise SigningError("This document is already out for signing. Use “Edit & resend” first, then remove the person.")
+        doc.remove_person_role(contract, r.role_id)
+        await contract.save(update_fields=["doc", "updated_at"])
+    if contract.doc and contract.status == ContractStatus.DRAFT:
+        await doc.reset_approval(contract, actor)
     await audit.log(contract.id, "recipient.removed", {"role": r.role}, recipient_id=r.id, actor=actor.name)
     await r.delete()
     if contract.status not in (ContractStatus.DRAFT,):
@@ -793,7 +895,7 @@ async def _doc_page_data(r: Recipient, contract: Contract, base: dict, st: str) 
             ov = with_defaults([f], owner.values or {})
             value = _public_value(f, ov)
         else:
-            value = f.get("default")
+            value = _public_value(f, {f["id"]: f.get("default")})
         item = {"owner": f.get("roleId"), "editable": mine and st == "sign", "value": value,
                 "done": bool(owner and owner.status == "signed")}
         if mine and f["type"] in field_rules.UPLOAD_TYPES and value:
@@ -805,7 +907,7 @@ async def _doc_page_data(r: Recipient, contract: Contract, base: dict, st: str) 
     base.update(
         kind="document",
         role_id=r.role_id, role_name=r.role_name or ("CC" if r.role == "viewer" else r.role.title()),
-        doc={"content": (contract.doc or {}).get("content"), "page_settings": _doc_public_settings(contract)},
+        doc={"content": doc.content_for(contract, r.role_id), "page_settings": _doc_public_settings(contract)},
         variables=doc.variable_values(contract, recipients),
         field_defs={f["id"]: {k: f.get(k) for k in ("type", "docType", "label", "placeholder", "required", "options",
                                                   "maxFiles", "dateInput", "tickOnly", "characterLimit", "showIf")}
@@ -814,8 +916,9 @@ async def _doc_page_data(r: Recipient, contract: Contract, base: dict, st: str) 
         people=[{"role_id": x.role_id, "role_name": x.role_name or ("CC" if x.role == "viewer" else x.role.title()),
                  "name": x.name, "status": x.status, "signed_at": x.signed_at, "me": x.id == r.id}
                 for x in recipients],
-        permissions={k: bool(wf.get(k)) for k in ("download", "documentForwarding", "signatureForwarding",
-                                                  "suggestEdits", "resolveSuggestedEdits")},
+        permissions={**{k: bool(wf.get(k)) for k in ("documentForwarding", "signatureForwarding",
+                                                     "suggestEdits", "resolveSuggestedEdits")},
+                     "download": can_download(contract)},
         redirect_url=wf.get("redirectUrl") or "",
         attachments=[{"id": a["id"], "name": a["name"], "size": a.get("size"), "content_type": a.get("content_type")}
                      for a in contract.attachments or []],
@@ -825,6 +928,12 @@ async def _doc_page_data(r: Recipient, contract: Contract, base: dict, st: str) 
         signed_copy_ready=contract.status == ContractStatus.ARCHIVED,
     )
     return base
+
+
+def can_download(contract: Contract) -> bool:
+    """Template setting; the finished copy can always be downloaded when it isn't attached to the email."""
+    wf = doc.workflow(contract)
+    return bool(wf.get("download")) or (contract.status == ContractStatus.ARCHIVED and not wf.get("attachPdf"))
 
 
 def _check_viewer_or_signer(r: Recipient, contract: Contract, cookie: str | None) -> None:
@@ -893,6 +1002,7 @@ async def suggest_edit(r: Recipient, contract: Contract, text: str, quote: str, 
     await contract.save(update_fields=["suggestions", "updated_at"])
     await audit.log(contract.id, "recipient.suggested_edit", {"suggestion": item["id"]}, recipient_id=r.id, ip=ip, device=device)
     contract_service._notify(contract)
+    notify_service.suggested(contract, r, text)
     return item
 
 
@@ -917,10 +1027,12 @@ async def resolve_suggestion(contract: Contract, suggestion: str, by: str, *, re
 
 
 async def send_reminders() -> int:
-    """Workflow → "Remind people who haven't signed every N days" (editor templates)."""
+    """Workflow → "Remind people who haven't signed every N days" (editor templates); Settings → Reminders (uploaded PDFs)."""
+    from app.services import settings_service
+
     sent = 0
-    for c in await Contract.filter(status__in=[ContractStatus.SENT, ContractStatus.VIEWED], doc__isnull=False):
-        days = int(doc.workflow(c).get("reminderDays") or 0)
+    for c in await Contract.filter(engine="own", status__in=[ContractStatus.SENT, ContractStatus.VIEWED]):
+        days = int(doc.workflow(c).get("reminderDays") or 0) if c.doc else settings_service.pdf_reminder_days()
         if days <= 0:
             continue
         for r in await Recipient.filter(contract=c, status__in=["sent", "opened"]):

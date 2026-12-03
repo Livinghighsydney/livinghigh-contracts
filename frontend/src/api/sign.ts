@@ -75,6 +75,8 @@ export interface SignPage {
   attachments?: { id: string; name: string; size: number | null; content_type: string | null }[];
   suggestions?: { id: string; by: string; text: string; quote: string; at: string; resolved_by: string | null; resolved_at: string | null }[];
   completed?: boolean;
+  /** Closed for now: Living High is changing the document and will send a new link. */
+  updating?: boolean;
   signed_copy_ready?: boolean;
 }
 

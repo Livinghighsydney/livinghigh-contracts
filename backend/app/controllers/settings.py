@@ -16,6 +16,7 @@ def _view(user: User) -> dict:
         "sender_name": settings_service.sender_name(),
         "sender_email": settings.email_from,
         "reply_to": settings_service.reply_to(),
+        "pdf_reminder_days": settings_service.pdf_reminder_days(),
         "email_configured": email_service.is_configured(),
         "can_edit": user.role == Role.ADMIN,
     }
@@ -25,6 +26,7 @@ class EmailSettingsIn(BaseModel):
     """Send only the setting being changed (each row on the Settings page saves on its own)."""
     sender_name: str | None = Field(default=None, min_length=1, max_length=100)
     reply_to: EmailStr | Literal[""] | None = None  # "" = replies go to the sender address
+    pdf_reminder_days: int | None = Field(default=None, ge=0, le=30)  # 0 = no reminders
 
     @field_validator("sender_name")
     @classmethod
@@ -49,6 +51,8 @@ async def update_email_settings(body: EmailSettingsIn, user: User = Depends(admi
         changes["sender_name"] = body.sender_name
     if body.reply_to is not None:
         changes["reply_to"] = str(body.reply_to).lower()
+    if body.pdf_reminder_days is not None:
+        changes["pdf_reminder_days"] = str(body.pdf_reminder_days)
     await settings_service.update(changes, by=user.email)
     return _view(user)
 

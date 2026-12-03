@@ -38,7 +38,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error("Can’t reach the server. Check your connection and try again.");
   }
   // Signing links and the verify page are public: their 401 means "confirm your email code", not "staff sign in".
-  const isPublic = path.startsWith("/api/auth/") || path.startsWith("/api/sign/") || path.startsWith("/api/verify/");
+  const isPublic = path.startsWith("/api/auth/") || path.startsWith("/api/sign/") || path.startsWith("/api/verify/") || path.startsWith("/api/form/");
   if (res.status === 401 && !isPublic) onUnauthorized();
   if (!res.ok) {
     const body = await res.json().catch(() => null);

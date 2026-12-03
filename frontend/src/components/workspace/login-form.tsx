@@ -4,13 +4,14 @@ import { ArrowRight, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authApi } from "@/api/auth";
 import { Brand } from "./common";
-import { toast } from "sonner";
+import { PasswordInput } from "./password-input";
 export function LoginForm() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [forgot, setForgot] = useState<"no" | "ask" | "sent">("no");
   // Sign-in animation: the white panel sweeps left over the blue one, then the dashboard fades in.
   const panel = useRef<HTMLDivElement>(null);
   const [curtain, setCurtain] = useState<CSSProperties | null>(null);
@@ -59,6 +60,58 @@ export function LoginForm() {
         <small>Living High · Sydney, Australia</small>
       </div>
       <div className="login-form-wrap" ref={panel}>
+        {forgot !== "no" ? (
+          <form
+            className="login-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              setError("");
+              try {
+                await authApi.forgotPassword(email);
+                setForgot("sent");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "That didn’t work. Try again.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <h2>{forgot === "sent" ? "Check your email" : "Forgot your password?"}</h2>
+            <p className="subtitle mb-8">
+              {forgot === "sent"
+                ? `If ${email.trim()} has an account, a link to choose a new password is on its way. Look in spam too.`
+                : "Enter your work email and we’ll send you a link to choose a new one."}
+            </p>
+            {forgot === "ask" && (
+              <label className="field mb-5">
+                Email address
+                <input type="email" autoComplete="username" value={email} placeholder="you@livinghigh.com.au" onChange={(e) => setEmail(e.target.value)} required autoFocus />
+              </label>
+            )}
+            {error && (
+              <p role="alert" className="field-error mb-4">
+                {error}
+              </p>
+            )}
+            {forgot === "ask" && (
+              <Button className="w-full mb-3" size="lg" disabled={busy}>
+                {busy ? <LoaderCircle className="animate-spin" /> : "Send me a link"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              onClick={() => {
+                setError("");
+                setForgot("no");
+              }}
+            >
+              Back to sign in
+            </Button>
+          </form>
+        ) : (
         <form
           className="login-form"
           onSubmit={async (e) => {
@@ -88,8 +141,7 @@ export function LoginForm() {
           </label>
           <label className="field mb-2">
             Password
-            <input
-              type="password"
+            <PasswordInput
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -101,9 +153,10 @@ export function LoginForm() {
               type="button"
               variant="link"
               size="sm"
-              onClick={() =>
-                toast.info("Ask an Admin on your team to reset your access, or contact contracts@livinghigh.com.au.")
-              }
+              onClick={() => {
+                setError("");
+                setForgot("ask");
+              }}
             >
               Forgot password?
             </Button>
@@ -124,6 +177,7 @@ export function LoginForm() {
             )}
           </Button>
         </form>
+        )}
       </div>
     </div>
   );

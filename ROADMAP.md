@@ -25,22 +25,23 @@ Last updated: 2026-12-03
 - [ ] Living High team double-checks the migrated templates against PandaDoc (99 have the same fields per role)
 
 **C. Before the hidden modules go live** (switches: next section)
-- [ ] Put `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway (without them signed PDFs are not sealed); set `LINK_SECRET`
-- [ ] One full test on the live server: send → sign on a phone → signed PDF, certificate, emails. Chromium is installed on Railway but hasn't made a PDF there yet
+- [x] `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway, read back (2026-12-03) · `LINK_SECRET` is optional: set it only when no own-signing contract is open (it breaks "Copy link" for those)
+- [ ] **(user does this)** One full test on the live server: send → sign on a phone → signed PDF, certificate, emails. Chromium is installed on Railway but hasn't made a PDF there yet
 - [ ] User approves the certificate + audit log design (`docs/samples/`)
 - [ ] Lawyer check of the signing process; decide how long ID photos are kept; flag templates that need a witness
 - [ ] Reply-to address for tenant emails (Settings page or `EMAIL_REPLY_TO`)
 
 **D. Still to build**
 - [ ] **Payments** (card payment on the 6 credit-card templates; the pricing table itself is built) — **(ask)** provider, who pays the surcharge
-- [ ] Editor: insert content blocks from the right-hand Content library panel, Video, Columns, Signature block, Automations (notify staff, email a copy, move to folder)
-- [ ] Forms (public link anyone can fill in and sign)
-- [ ] Staff notification when someone signs · forgot-password email · retry failed signed-copy emails · reminders for uploaded-PDF contracts (today only editor documents have them)
-- [ ] Error alerts, staff guide, handover document
+- [x] Editor: Content library panel (insert, save a block), Video, Columns, Signature block, Automations (notice / signed copy by email) (2026-12-03). "Move to folder" not built: contracts have no folders
+- [x] Forms: public link → name + email → code → own copy to sign; new switch `forms` (2026-12-03)
+- [x] Staff emails (signed, declined, edit suggested, approval) · forgot password · show/hide password · retry of failed signed-copy emails · reminders for uploaded-PDF contracts (Settings, off by default) (2026-12-03)
+- [x] Error alerts by email (`ALERT_EMAILS`, else the people who may switch modules) · `docs/staff-guide.md` · `docs/handover.md` (2026-12-03)
+- [ ] **Deploy all of this** (built and tested on the dev database 2026-12-03; waits for the user's go)
 
 **E. Clean-up**
 - [ ] Remove Documenso (code, webhook, env vars, paid plan) when the 2 open live contracts are finished and `own_signing` is on
-- [ ] Fix or remove 5 outdated tests (2 in `test_documenso_client.py`, 2 in `test_webhooks.py`, 1 in frontend `contracts.test.ts` that still expects a required signature). The other 32 backend + 22 frontend tests pass
+- [ ] Fix or remove 5 outdated tests (2 in `test_documenso_client.py`, 2 in `test_webhooks.py`, 1 in frontend `contracts.test.ts` that still expects a required signature). The other 42 backend + 22 frontend tests pass
 - [ ] 7 old hidden test templates in the live database; 7 test contracts in the dev database
 
 ---
@@ -59,6 +60,7 @@ These parts **work and were tested locally, but are hidden** until the user asks
 | `editor` | Document editor | Create/edit document templates and content blocks: blocks, drag and drop, tables, pictures, pricing tables, cover page / + menu, table of contents, fields, roles + Manage window, conditions, variables, Design (themes, header/footer), Workflow settings, Attachments | — |
 | `own_signing` | Living High signing | Replaces Documenso for **new** contracts: signing page, email code, operator/tenants/viewers, ID + photo uploads, certificate, audit log, sealed PDF, verify page; "switch template to our signing"; duplicating PDF templates. While off, uploaded PDFs and new contracts go through Documenso as before | `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway (else PDFs aren't sealed) |
 | `editor_sending` | Send editor documents | New contract from a document template: person per role, CC, variables, draft editing, approval, sending, signing on the document, reminders, forwarding, suggested edits, Chromium PDF | `new_contract` + `editor` + `own_signing` |
+| `forms` | Forms | Templates → Forms: make a public link from a document template; whoever opens it confirms a code and signs their own copy | the other four |
 
 **Always visible:** the whole Templates page with everything migrated from PandaDoc — document templates + folders, content library, archived (open view-only; folders, move, rename, archive work), Forms / Email templates / Shared with me (empty in PandaDoc; its 3 forms were unused sample drafts).
 **Not affected by the switches:** links already sent to signers, the verify page, Documenso contracts (code stays until the last open one finishes — 2 open in production on 2026-12-03).
@@ -76,14 +78,17 @@ These parts **work and were tested locally, but are hidden** until the user asks
 - [x] Switches live (backend + website) and the switch account created in the live database; all four modules still off (2026-12-03)
 - [ ] Make the GitHub repo private, then push to `main`
 
-### Found in code review (2026-12-03) — read in the code, not tested yet, not fixed
-Fix 1 and 2 before `editor_sending` goes on. When fixed, remove the text in `modules.py` → `warning()`.
-- [ ] 1. The "masked" field setting does nothing: other people on the document can see the answers
-- [ ] 2. A draft can be changed after approval and sent without a new approval (`doc_contract_service.save_document`)
-- [ ] 3. If the server restarts while a signed PDF is being made, it is not retried: the contract stays "Completed" until staff press "Resend signed copy"
-- [ ] 4. `[Sender.Email]` is empty on the signing page and in the PDF
-- [ ] 5. "Add another tenant" on an editor document gives that person no role, so no boxes to fill in
-- [ ] 6. Pricing table with several summary lines: backend and frontend can calculate different totals
+### Found in code review (2026-12-03) — all fixed and tested on the dev database (2026-12-03), not deployed yet
+- [x] 1. Masked answers: the other people and the PDF only see dots; staff read them on the contract page (Private answers → Show)
+- [x] 2. A change after approval needs a new approval
+- [x] 3. "Request approval" now really sends by itself once approved
+- [x] 4. "Edit & resend": a sent document can be changed while nobody has signed (so suggested edits can be used)
+- [x] 5. Signed PDF is made again after a restart or failure (every 10 min, at most 6 times)
+- [x] 6. `[Sender.Email]` is filled in (sender is frozen when the contract is made)
+- [x] 7. "Add another tenant" on a draft document adds a role and a page with their own boxes
+- [x] 8. Pricing summary lines: backend calculates like the editor
+- [x] 9. Download button only shows when the template allows downloading
+- [x] 10. Send waits until the last change is saved (it could go out with older text)
 
 ---
 

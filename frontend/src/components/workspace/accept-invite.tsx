@@ -4,6 +4,7 @@ import { ArrowRight, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authApi } from "@/api/auth";
 import { Brand } from "./common";
+import { PasswordInput } from "./password-input";
 import { toast } from "sonner";
 
 type InviteInfo = Awaited<ReturnType<typeof authApi.getInvite>>;
@@ -101,8 +102,7 @@ export function AcceptInvite({ token }: { token: string }) {
             <label className="field mb-5">
               Password
               <small>At least 8 characters, with a letter and a number</small>
-              <input
-                type="password"
+              <PasswordInput
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -112,8 +112,7 @@ export function AcceptInvite({ token }: { token: string }) {
             </label>
             <label className="field mb-5">
               Confirm password
-              <input
-                type="password"
+              <PasswordInput
                 autoComplete="new-password"
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}

@@ -92,7 +92,7 @@ async function filePages(file: File, templateId: string, width: number, onProgre
 type Item = { id: string; name: string; folder_id: string | null };
 
 /** Tables in a block made for another page width: shrink their column widths so they fit this page. */
-function fitTables(node: JSONContent, width: number): JSONContent {
+export function fitTables(node: JSONContent, width: number): JSONContent {
   if (node.type === "table") {
     const first = node.content?.[0]?.content ?? [];
     const total = first.reduce((sum, c) => sum + ((c.attrs?.["colwidth"] as number[] | null) ?? []).reduce((a, b) => a + b, 0), 0);
@@ -124,7 +124,7 @@ function fitTables(node: JSONContent, width: number): JSONContent {
 
 /** A content block's fields point at the block's own roles → match them to this template's roles by name
  *  (else the same kind, else the first signer) and give them new ids so the block can be added twice. */
-function adoptFields(blocks: JSONContent[], blockRoles: Role[], roles: Role[]): JSONContent[] {
+export function adoptFields(blocks: JSONContent[], blockRoles: Role[], roles: Role[]): JSONContent[] {
   const key = (n: string) => n.toLowerCase().replace(/\s+/g, "");
   const target = (roleId: string) => {
     const src = blockRoles.find((r) => r.id === roleId);

@@ -1,4 +1,4 @@
-import type { Editor, JSONContent } from "@tiptap/react";
+import { useEditorState, type Editor, type JSONContent } from "@tiptap/react";
 import { endBlockDrag, insertBlocks, startBlockDrag } from "./block-controls";
 import { defaultPricing } from "./pricing/pricing";
 import { FieldsPanel, RolesPanel } from "./fields/fields-panel";
@@ -7,7 +7,10 @@ import { VariablesPanel } from "./variables-panel";
 import { DesignPanel } from "./design/design-panel";
 import { AttachmentsPanel } from "./attachments-panel";
 import { pickImage } from "./images";
-import type { Role } from "./fields/fields";
+import { newField, type Role } from "./fields/fields";
+import { AutomationsPanel } from "./automations-panel";
+import { LibraryPanel } from "./library-panel";
+import { COLUMN_LAYOUTS, columnsAt, columnsJSON, setColumns } from "./columns";
 import {
   CirclePlus,
   UsersRound,
@@ -37,7 +40,13 @@ import {
   PenLine,
   GripVertical,
 } from "lucide-react";
-import type { PageSettings } from "@/api/documents";
+import { PAGE_MM, type PageSettings } from "@/api/documents";
+
+/** Width of the text area in px. */
+function textWidth(page: PageSettings) {
+  const size = PAGE_MM[page.size];
+  return ((page.orientation === "landscape" ? size.h : size.w) - page.margins.left - page.margins.right) * (96 / 25.4);
+}
 
 export type PanelId =
   | "blocks"
@@ -121,11 +130,11 @@ export function SidePanel({
         </button>
       </header>
       <div className="doc-panel-body">
-        {id === "blocks" && <BlocksPanel editor={editor} readOnly={readOnly} templateId={templateId} />}
+        {id === "blocks" && <BlocksPanel editor={editor} readOnly={readOnly} templateId={templateId} roles={roles} width={textWidth(page)} />}
         {id === "design" && <DesignPanel page={page} onPage={onPage} readOnly={readOnly} />}
         {id === "roles" && <RolesPanel editor={editor} roles={roles} readOnly={readOnly} onRoles={(r) => onPage({ ...page, roles: r })} onManage={onManage} />}
         {id === "fields" && <FieldsPanel editor={editor} roles={roles} selected={selectedField} onSelect={onSelectField} readOnly={readOnly} />}
-        {id === "library" && <Coming step="14.7" items={["Insert a saved content block into this template", "Save a selection as a new content block"]} />}
+        {id === "library" && <LibraryPanel editor={editor} roles={roles} contentWidth={textWidth(page)} readOnly={readOnly} />}
         {id === "variables" && (
           <VariablesPanel editor={editor} roles={roles} variables={page.variables ?? []} readOnly={readOnly} onVariables={(v) => onPage({ ...page, variables: v })} />
         )}
@@ -133,7 +142,7 @@ export function SidePanel({
           <WorkflowPanel roles={roles} workflow={page.workflow} readOnly={readOnly} onChange={(r, wf) => onPage({ ...page, roles: r, workflow: wf })} onManage={onManage} />
         )}
         {id === "attachments" && <AttachmentsPanel templateId={templateId} readOnly={readOnly} />}
-        {id === "automations" && <Coming step="14.7" items={["When completed / viewed → notify staff, email a copy, move to a folder"]} />}
+        {id === "automations" && <AutomationsPanel workflow={page.workflow} readOnly={readOnly} onChange={(wf) => onPage({ ...page, workflow: wf })} />}
         {id === "pricing" && <Coming step="later" items={["Pricing tables and credit card payments (decided: after the migration)"]} />}
       </div>
     </aside>
@@ -165,8 +174,38 @@ function tableJSON(rows = 3, cols = 3): JSONContent {
   };
 }
 
+/**
+ * Signature block: for everyone who signs a signature box, their name and the date, two people next to each other.
+ * The lines have fixed heights because the boxes float on top of them.
+ */
+function signatureBlocks(roles: Role[], width: number): JSONContent[] {
+  const people = [...roles].filter((r) => r.kind !== "viewer").sort((a, b) => a.order - b.order);
+  const gap = 24;
+  const colW = (width - gap) / 2;
+  const line = (attrs: Record<string, unknown>, ...content: JSONContent[]): JSONContent => ({ type: "paragraph", attrs: { lineHeight: "22px", ...attrs }, content });
+  const text = (t: string, bold = false): JSONContent => ({ type: "text", text: t, ...(bold ? { marks: [{ type: "bold" }] } : {}) });
+  const column = (r: Role): JSONContent[] => {
+    const who = r.name.replace(/\s+/g, "");
+    return [
+      line({}, text(r.name, true)),
+      line({ spaceBefore: 64 }, { type: "variable", attrs: { name: `${who}.FirstName` } }, text(" "), { type: "variable", attrs: { name: `${who}.LastName` } }),
+      line({ spaceBefore: 10, spaceAfter: 8 }, text("Date:")),
+    ];
+  };
+  const out: JSONContent[] = [];
+  for (let i = 0; i < people.length; i += 2) {
+    const pair = people.slice(i, i + 2);
+    const fields = pair.flatMap((r, k) => {
+      const x = Math.round(k * (colW + gap));
+      return [newField("signature", r.id, x, 26), { ...newField("date", r.id, x + 48, 114), h: 26 }];
+    });
+    out.push({ type: "section", attrs: { fields }, content: [columnsJSON(column(pair[0]!), pair[1] ? column(pair[1]) : [para()])] });
+  }
+  return out;
+}
+
 /** Blocks in the "Add blocks" panel: click = add at the cursor, drag = drop between blocks on the page. */
-const BLOCKS: { id: string; label: string; icon: typeof Type; json?: () => JSONContent[] }[] = [
+const BLOCKS: { id: string; label: string; icon: typeof Type; json: (roles: Role[], width: number) => JSONContent[] }[] = [
   { id: "text", label: "Text", icon: Type, json: () => [block(para())] },
   { id: "h1", label: "Heading 1", icon: Heading1, json: () => [block({ type: "heading", attrs: { level: 1 } })] },
   { id: "h2", label: "Heading 2", icon: Heading2, json: () => [block({ type: "heading", attrs: { level: 2 } })] },
@@ -179,22 +218,34 @@ const BLOCKS: { id: string; label: string; icon: typeof Type; json?: () => JSONC
   { id: "pricing", label: "Pricing table", icon: CircleDollarSign, json: () => [block({ type: "pricingTable", attrs: { data: defaultPricing() } })] },
   { id: "pagebreak", label: "Page break", icon: SeparatorHorizontal, json: () => [{ type: "pageBreak" }, block(para())] },
   { id: "image", label: "Image", icon: ImageIcon, json: () => [block({ type: "imageSlot" })] },
-  { id: "video", label: "Video", icon: Video },
-  { id: "columns", label: "Columns", icon: Columns2 },
+  { id: "video", label: "Video", icon: Video, json: () => [block({ type: "video" })] },
+  { id: "columns", label: "Columns", icon: Columns2, json: () => [block(columnsJSON([para()], [para()]))] },
   { id: "toc", label: "Table of contents", icon: ListTree, json: () => [block({ type: "tableOfContents" })] },
-  { id: "signature", label: "Signature block", icon: PenLine },
+  { id: "signature", label: "Signature block", icon: PenLine, json: signatureBlocks },
 ];
 
-function BlocksPanel({ editor, readOnly, templateId }: { editor: Editor; readOnly: boolean; templateId: string }) {
+function BlocksPanel({ editor, readOnly, templateId, roles, width }: { editor: Editor; readOnly: boolean; templateId: string; roles: Role[]; width: number }) {
+  const layout = useEditorState({ editor, selector: ({ editor: e }) => (columnsAt(e)?.node.attrs["layout"] as string | undefined) ?? null });
   return (
     <>
+      {layout && !readOnly && (
+        <>
+          <p className="doc-panel-section">Columns</p>
+          <div className="col-layouts">
+            {COLUMN_LAYOUTS.map((l) => (
+              <button key={l.id} type="button" className={layout === l.id ? "on" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => setColumns(editor, l.id)}>
+                {l.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <p className="doc-panel-hint">Drag a block onto the page, or click to add it where the cursor is.</p>
       <p className="doc-panel-section">Blocks</p>
       <div className="doc-block-grid">
         {BLOCKS.map((b) => {
           const isImage = b.id === "image";
-          const soon = !b.json;
-          const off = readOnly || soon;
+          const off = readOnly;
           return (
             <button
               key={b.id}
@@ -202,15 +253,14 @@ function BlocksPanel({ editor, readOnly, templateId }: { editor: Editor; readOnl
               className="doc-block-tile"
               disabled={off}
               draggable={!off}
-              title={soon ? `${b.label} — coming in the next part` : isImage ? "Drag onto the page to place it exactly, or click to choose a picture" : `${b.label} — drag onto the page or click`}
-              onClick={() => (isImage ? pickImage(editor, templateId) : b.json && insertBlocks(editor, b.json()))}
-              onDragStart={(e) => b.json && startBlockDrag(e, editor, b.id, b.json())}
+              title={isImage ? "Drag onto the page to place it exactly, or click to choose a picture" : `${b.label} — drag onto the page or click`}
+              onClick={() => (isImage ? pickImage(editor, templateId) : insertBlocks(editor, b.json(roles, width)))}
+              onDragStart={(e) => startBlockDrag(e, editor, b.id, b.json(roles, width))}
               onDragEnd={() => endBlockDrag(editor)}
             >
               {!off && <GripVertical size={12} className="grip" aria-hidden />}
               <span>{b.label}</span>
               <b.icon size={17} aria-hidden />
-              {soon && <em>soon</em>}
             </button>
           );
         })}

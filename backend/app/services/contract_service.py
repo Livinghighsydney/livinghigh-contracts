@@ -294,6 +294,7 @@ _TIMELINE: dict[str, str] = {
     "webhook.document_completed": "completed",
     "email.completed_copy_sent": "signed copy emailed",
     "email.completed_copy_resent": "signed copy emailed",
+    "email.automation_copy_sent": "copy emailed (automation)",
     "email.signing_request_failed": "email failed",
     "email.completed_copy_failed": "email failed",
     "contract.cancelled": "cancelled",
@@ -329,6 +330,9 @@ _TIMELINE: dict[str, str] = {
     "contract.approval_requested": "approval requested",
     "contract.approved": "approved",
     "contract.approval_rejected": "not approved",
+    "contract.approval_reset": "changed, approval needed again",
+    "contract.reopened": "taken back for changes",
+    "contract.from_form": "filled in the form",
 }
 _ONCE = {"opened", "signed", "completed"}  # Documenso can repeat these; show the first only
 
@@ -409,6 +413,7 @@ def contract_dict(c: Contract, events: list[Event], recipients: list[Recipient] 
         "kind": "document" if c.doc else "pdf",
         "title": c.title,
         "template_id": str(c.template_id) if c.template_id else None,
+        "send_on_approval": c.send_on_approval,
         "approval_status": c.approval_status, "approval_by": c.approval_by, "approval_note": c.approval_note,
         "approval_required": bool(((c.doc or {}).get("page_settings") or {}).get("workflow", {}).get("approvalRequired")) if c.doc else False,
         "suggestions": c.suggestions or [] if c.doc else [],
@@ -565,9 +570,15 @@ def document_title(contract: Contract) -> str:
     return f"Living High Agreement – {contract.tenant_name.strip()}"
 
 
-async def _send_completed_copy(contract: Contract, signed_pdf: bytes) -> None:
+def signed_filename(contract: Contract) -> str:
+    safe = re.sub(r"[^A-Za-z0-9 _-]", "", document_title(contract).replace("–", "-")).strip() or "agreement"
+    return f"{safe} (signed).pdf"
+
+
+async def _send_completed_copy(contract: Contract, signed_pdf: bytes, *, only_missing: bool = False) -> None:
+    """Everyone gets the signed copy. One bad address doesn't stop the others; the error is raised at the end.
+    only_missing (automatic retry): skip people who already got it."""
     title = document_title(contract)
-    safe = re.sub(r"[^A-Za-z0-9 _-]", "", title.replace("–", "-")).strip() or "agreement"
     if contract.engine == "own":
         # Everyone on the agreement gets the signed copy: operators, tenants and viewers (CC).
         people = await Recipient.filter(contract=contract).exclude(status="declined").order_by("role", "slot")
@@ -577,18 +588,35 @@ async def _send_completed_copy(contract: Contract, signed_pdf: bytes) -> None:
     if contract.doc:
         from app.services import doc_contract_service
         attach = bool(doc_contract_service.workflow(contract).get("attachPdf", True))
+    own = contract.engine == "own"
+    done: set[str] = set()
+    if only_missing and own:
+        done = {str(e.recipient_id) for e in await Event.filter(contract=contract, type="email.completed_copy_delivered")}
+    problem: email_service.EmailError | None = None
     for r in people:
-        if not attach and contract.engine == "own":
-            # Manage → "Attach a PDF to email" off: a link to download the signed copy instead (still always sent).
-            from app.services import signing_service
-            token = signing_service.current_token(r) or await signing_service._issue_token(r)
-            await email_service.send_completed_link(to_email=r.email, to_name=r.name, document_title=title,
-                                                    link=signing_service.link_for(token))
+        if own and str(r.id) in done:
             continue
-        await email_service.send_completed_copy(
-            to_email=r.email, to_name=r.name, document_title=title, signed_pdf=signed_pdf,
-            filename=f"{safe} (signed).pdf",
-        )
+        try:
+            await _send_one_copy(contract, r, title, signed_pdf, attach)
+        except email_service.EmailError as exc:
+            problem = exc
+            continue
+        if own:
+            await audit.log(contract.id, "email.completed_copy_delivered", {}, recipient_id=r.id)
+    if problem:
+        raise problem
+
+
+async def _send_one_copy(contract: Contract, r: Recipient, title: str, signed_pdf: bytes, attach: bool) -> None:
+    if not attach and contract.engine == "own":
+        # Manage → "Attach a PDF to email" off: a link to download the signed copy instead (still always sent).
+        from app.services import signing_service
+        token = signing_service.current_token(r) or await signing_service._issue_token(r)
+        await email_service.send_completed_link(to_email=r.email, to_name=r.name, document_title=title,
+                                                link=signing_service.link_for(token))
+        return
+    await email_service.send_completed_copy(to_email=r.email, to_name=r.name, document_title=title, signed_pdf=signed_pdf,
+                                            filename=signed_filename(contract))
 
 
 def _build_recipient(contract: Contract, recipient_map: dict) -> dict:

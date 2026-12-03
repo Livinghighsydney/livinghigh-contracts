@@ -131,6 +131,14 @@ export type Workflow = {
   resolveSuggestedEdits: boolean;
   download: boolean; // recipients may download the document
   attachPdf: boolean; // completed email carries the signed PDF
+  /** Automations panel: when this happens → email these people. */
+  automations: Automation[];
+};
+export type Automation = {
+  id: string;
+  when: "sent" | "viewed" | "completed" | "declined";
+  action: "notify" | "email_copy"; // email_copy: the signed PDF, only when completed
+  emails: string[];
 };
 export const DEFAULT_WORKFLOW: Workflow = {
   signingOrder: true,
@@ -147,4 +155,5 @@ export const DEFAULT_WORKFLOW: Workflow = {
   resolveSuggestedEdits: false,
   download: true,
   attachPdf: true,
+  automations: [],
 };

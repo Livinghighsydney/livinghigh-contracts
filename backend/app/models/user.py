@@ -24,6 +24,7 @@ class User(Model):
     # May switch "Coming soon" modules on/off in Settings. Only set by create_user.py — no API changes it,
     # so being an Admin isn't enough.
     can_switch_modules = fields.BooleanField(default=False)
+    notify_emails = fields.BooleanField(default=True)  # email me when someone signs, declines or suggests an edit
     invited_by = fields.ForeignKeyField(
         "models.User", related_name="invited_users", null=True, on_delete=fields.SET_NULL
     )
@@ -51,6 +52,18 @@ class Invite(Model):
     class Meta:
         table = "invites"
         ordering = ["-created_at"]
+
+
+class PasswordReset(Model):
+    """"Forgot password" link. Only a hash of the emailed token is stored; works once, for one hour."""
+    id = fields.UUIDField(pk=True, default=uuid.uuid4)
+    user = fields.ForeignKeyField("models.User", related_name="password_resets", on_delete=fields.CASCADE)
+    token_hash = fields.CharField(max_length=64, unique=True)
+    expires_at = fields.DatetimeField()
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "password_resets"
 
 
 class Session(Model):

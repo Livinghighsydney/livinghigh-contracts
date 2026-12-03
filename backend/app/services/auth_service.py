@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.config import settings
 from app.models.contract import Contract
-from app.models.user import Invite, Role, Session, User
+from app.models.user import Invite, PasswordReset, Role, Session, User
 from app.services import email_service
 from app.utils.security import (
     DUMMY_HASH, hash_password, new_token, password_problem, token_hash, verify_password,
@@ -109,6 +109,53 @@ async def change_password(user: User, current: str, new: str, keep_token: str | 
     if keep_token:
         q = q.exclude(token_hash=token_hash(keep_token))
     await q.delete()
+
+
+# ---------------- Forgot password ----------------
+RESET_MINUTES = 60
+
+
+async def request_password_reset(email: str, client_ip: str) -> None:
+    """Email a link to set a new password. The API never says whether the account exists."""
+    email = norm_email(email)
+    now = time.monotonic()
+    for key, most in ((f"reset|{email}", 3), (f"reset-ip|{client_ip}", 20)):
+        _ATTEMPTS[key] = [t for t in _ATTEMPTS[key] if now - t < _WINDOW]
+        if len(_ATTEMPTS[key]) >= most:
+            raise AuthError("Too many requests. Please wait 15 minutes and try again.")
+        _record_failure(key)
+    user = await User.get_or_none(email=email, is_active=True)
+    if not user:
+        return
+    token = new_token()
+    await PasswordReset.filter(user=user).delete()  # only the newest link works
+    await PasswordReset.create(user=user, token_hash=token_hash(token), expires_at=_now() + timedelta(minutes=RESET_MINUTES))
+    try:
+        await email_service.send_password_reset(to_email=user.email, to_name=user.name, minutes=RESET_MINUTES,
+                                                link=f"{settings.frontend_url.rstrip('/')}/reset/{token}")
+    except email_service.EmailError as exc:
+        logger.error("Password reset email failed: %s", exc)
+
+
+async def check_reset(token: str) -> PasswordReset:
+    r = await PasswordReset.get_or_none(token_hash=token_hash(token)).prefetch_related("user")
+    if not r or r.expires_at <= _now() or not r.user.is_active:
+        raise AuthError("This link isn't valid any more. Ask for a new one on the sign-in page.")
+    return r
+
+
+async def reset_password(token: str, new: str) -> tuple[User, str]:
+    r = await check_reset(token)
+    if problem := password_problem(new):
+        raise AuthError(problem)
+    user = r.user
+    if not await PasswordReset.filter(id=r.id).delete():  # used a moment ago in another tab
+        raise AuthError("This link isn't valid any more. Ask for a new one on the sign-in page.")
+    user.password_hash = hash_password(new)
+    user.must_change_password = False
+    await user.save(update_fields=["password_hash", "must_change_password", "updated_at"])
+    await Session.filter(user=user).delete()  # signed out everywhere
+    return user, await create_session(user)
 
 
 # ---------------- Permissions ----------------

@@ -16,7 +16,10 @@ import {
   FolderPlus,
   LayoutTemplate,
   Library,
+  Link2,
   LoaderCircle,
+  Lock,
+  LockOpen,
   Mail,
   MoreHorizontal,
   Pencil,
@@ -49,6 +52,8 @@ import { useResourceVersion } from "@/api/store";
 import { hasModule } from "@/api/modules";
 import { SoonBadge } from "./coming-soon";
 import { authApi } from "@/api/auth";
+import { formApi, type FormLink } from "@/api/forms";
+import { FormDialog } from "./form-dialog";
 import { date } from "@/lib/contracts";
 import type { Template } from "@/api/types";
 
@@ -67,7 +72,17 @@ const FOLDER_SECTIONS: LibrarySection[] = ["templates", "content_library", "form
 type Row =
   | { kind: "folder"; folder: Folder }
   | { kind: "template"; template: Template }
-  | { kind: "content"; item: ContentItem };
+  | { kind: "content"; item: ContentItem }
+  | { kind: "form"; form: FormLink };
+
+async function copyFormLink(f: FormLink) {
+  try {
+    await navigator.clipboard.writeText(formApi.url(f));
+    toast.success("Link copied. Share it anywhere: website, email or WhatsApp.");
+  } catch {
+    window.prompt("Copy this link:", formApi.url(f));
+  }
+}
 
 type Dialog =
   | { type: "new-folder" }
@@ -78,6 +93,8 @@ type Dialog =
   | { type: "rename-template"; template: Template }
   | { type: "new-content" }
   | { type: "rename-content"; item: ContentItem }
+  | { type: "form"; form?: FormLink }
+  | { type: "delete-form"; form: FormLink }
   | { type: "move"; row: Row };
 
 export function Templates({
@@ -97,6 +114,7 @@ export function Templates({
 
   const templates = templateApi.list();
   const contentItems = libraryApi.contentItems();
+  const forms = formApi.list();
   const folders = folderSection ? libraryApi.folders(folderSection) : [];
   // Load every section's folders so the left tree shows them straight away.
   libraryApi.folders("templates");
@@ -145,9 +163,11 @@ export function Templates({
               .filter((i) => inFolder(i.folder_id) && match(i.name))
               .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
               .map((i) => ({ kind: "content" as const, item: i }))
-          : [];
+          : section === "forms"
+            ? forms.filter((f) => inFolder(f.folder_id) && match(f.name)).map((f) => ({ kind: "form" as const, form: f }))
+            : [];
     return [...folderRows, ...itemRows];
-  }, [query, section, folderSection, folders, templates, contentItems, archivedTemplates, archivedContent, current]);
+  }, [query, section, folderSection, folders, templates, contentItems, forms, archivedTemplates, archivedContent, current]);
 
   async function run(action: () => Promise<unknown>, done?: string) {
     try {
@@ -165,6 +185,8 @@ export function Templates({
       ? templates.length
       : s === "content_library"
         ? contentItems.length
+        : s === "forms"
+        ? forms.length
         : s === "archived"
           ? archivedTemplates.length + archivedContent.length
           : 0;
@@ -265,6 +287,13 @@ export function Templates({
                   {!hasModule("editor") && <SoonBadge />}
                 </Button>
               )}
+              {canManage && section === "forms" && (
+                <Button disabled={!hasModule("forms")} onClick={() => setDialog({ type: "form" })}>
+                  <Plus />
+                  Form
+                  {!hasModule("forms") && <SoonBadge />}
+                </Button>
+              )}
             </div>
           </div>
 
@@ -272,14 +301,14 @@ export function Templates({
             <div className="library-table" role="table" aria-label={meta.label}>
               <div className="library-row library-row-head" role="row">
                 <span role="columnheader">Name</span>
-                <span role="columnheader">{section === "templates" || section === "archived" ? "Status" : ""}</span>
+                <span role="columnheader">{section === "templates" || section === "archived" || section === "forms" ? "Status" : ""}</span>
                 <span role="columnheader">Last modified</span>
                 <span role="columnheader">Created by</span>
                 <span />
               </div>
               {rows.map((row) => (
                 <LibraryRow
-                  key={row.kind === "folder" ? row.folder.id : row.kind === "template" ? row.template.id : row.item.id}
+                  key={row.kind === "folder" ? row.folder.id : row.kind === "template" ? row.template.id : row.kind === "form" ? row.form.id : row.item.id}
                   row={row}
                   archived={section === "archived"}
                   searching={!!query.trim()}
@@ -396,6 +425,27 @@ export function Templates({
           onSubmit={(name) => run(() => libraryApi.renameContentItem(dialog.item.id, name))}
         />
       )}
+      {dialog?.type === "form" && (
+        <FormDialog {...(dialog.form ? { form: dialog.form } : {})} folderId={current} onClose={() => setDialog(undefined)} onCreated={(f) => void copyFormLink(f)} />
+      )}
+      {dialog?.type === "delete-form" && (
+        <Modal title="Delete form?" description="The link stops working. Contracts made through it stay." onClose={() => setDialog(undefined)}>
+          <p className="text-sm text-muted-foreground">Delete “{dialog.form.name}”?</p>
+          <div className="flex justify-end gap-3 mt-6">
+            <Button variant="outline" onClick={() => setDialog(undefined)}>
+              Keep form
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={async () => {
+                if (await run(() => formApi.remove(dialog.form.id), "Form deleted.")) setDialog(undefined);
+              }}
+            >
+              Delete form
+            </Button>
+          </div>
+        </Modal>
+      )}
       {dialog?.type === "move" && (
         <MoveDialog row={dialog.row} onClose={() => setDialog(undefined)} run={run} />
       )}
@@ -495,7 +545,8 @@ function LibraryRow({
     const inside =
       folders.filter((c) => c.parent_id === f.id).length +
       templateApi.list().filter((t) => t.folderId === f.id).length +
-      libraryApi.contentItems().filter((i) => i.folder_id === f.id).length;
+      libraryApi.contentItems().filter((i) => i.folder_id === f.id).length +
+      formApi.list().filter((i) => i.folder_id === f.id).length;
     return (
       <div className="library-row" role="row">
         <Link
@@ -627,6 +678,69 @@ function LibraryRow({
                 >
                   <Archive />
                   Archive
+                </DropdownMenuItem>
+              </>
+            )}
+          </RowMenu>
+        ) : (
+          <span />
+        )}
+      </div>
+    );
+  }
+  if (row.kind === "form") {
+    const f = row.form;
+    const on = hasModule("forms");
+    const manage = canManage && on;
+    const inner = (
+      <>
+        <span className="library-doc block-item">
+          <ClipboardList size={15} />
+        </span>
+        <span>
+          <span className="library-title">{f.name}</span>
+          <span className="library-sub">
+            {f.template_name ?? "Template deleted"} · {f.submissions} started{searching && f.folder_id ? ` · in ${where(f.folder_id)}` : ""}
+          </span>
+        </span>
+      </>
+    );
+    return (
+      <div className="library-row" role="row">
+        {manage ? (
+          <button type="button" className="library-name" onClick={() => onDialog({ type: "form", form: f })}>
+            {inner}
+          </button>
+        ) : (
+          <div className="library-name">{inner}</div>
+        )}
+        <span className="library-sub">{!on ? <SoonBadge /> : f.is_open ? "Open" : "Closed"}</span>
+        <span className="library-cell">{date(f.updated_at)}</span>
+        <span className="library-cell">{f.created_by || "—"}</span>
+        {on ? (
+          <RowMenu>
+            <DropdownMenuItem disabled={!f.is_open} onClick={() => void copyFormLink(f)}>
+              <Link2 />
+              Copy link
+            </DropdownMenuItem>
+            {manage && (
+              <>
+                <DropdownMenuItem onClick={() => onDialog({ type: "form", form: f })}>
+                  <Pencil />
+                  Edit
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onDialog({ type: "move", row })}>
+                  <FolderInput />
+                  Move to…
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void run(() => formApi.update(f.id, { is_open: !f.is_open }), f.is_open ? "Form closed. The link no longer works." : "Form open again.")}>
+                  {f.is_open ? <Lock /> : <LockOpen />}
+                  {f.is_open ? "Close form" : "Open form"}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className="text-destructive" onClick={() => onDialog({ type: "delete-form", form: f })}>
+                  <Trash2 />
+                  Delete
                 </DropdownMenuItem>
               </>
             )}
@@ -906,14 +1020,14 @@ function MoveDialog({
   onClose: () => void;
   run: (action: () => Promise<unknown>, done?: string) => Promise<boolean>;
 }) {
-  const section: FolderSection = row.kind === "folder" ? row.folder.section : row.kind === "template" ? "templates" : "content_library";
+  const section: FolderSection = row.kind === "folder" ? row.folder.section : row.kind === "template" ? "templates" : row.kind === "form" ? "forms" : "content_library";
   const folders = libraryApi.folders(section);
   const currentParent =
-    row.kind === "folder" ? row.folder.parent_id : row.kind === "template" ? row.template.folderId : row.item.folder_id;
+    row.kind === "folder" ? row.folder.parent_id : row.kind === "template" ? row.template.folderId : row.kind === "form" ? row.form.folder_id : row.item.folder_id;
   const blocked = row.kind === "folder" ? folderAndDescendants(folders, row.folder.id) : new Set<string>();
   const [target, setTarget] = useState<string | null>(currentParent ?? null);
   const [busy, setBusy] = useState(false);
-  const name = row.kind === "folder" ? row.folder.name : row.kind === "template" ? row.template.name : row.item.name;
+  const name = row.kind === "folder" ? row.folder.name : row.kind === "template" ? row.template.name : row.kind === "form" ? row.form.name : row.item.name;
   const root = SECTIONS.find((s) => s.id === section)?.root ?? "Top level";
 
   function Options({ parent, depth }: { parent: string | null; depth: number }) {
@@ -963,6 +1077,8 @@ function MoveDialog({
                   ? libraryApi.moveFolder(row.folder, target)
                   : row.kind === "template"
                     ? libraryApi.moveTemplate(row.template.id, target)
+                    : row.kind === "form"
+                    ? formApi.update(row.form.id, { folder_id: target })
                     : libraryApi.moveContentItem(row.item.id, target),
               "Moved.",
             );

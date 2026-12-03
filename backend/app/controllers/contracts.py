@@ -15,7 +15,7 @@ from app.schemas.contract import (
 from app.models.recipient import Recipient, Upload
 import re
 from app.models.file import ContractFile, FileKind
-from app.services import contract_service, doc_contract_service, signing_service, storage
+from app.services import contract_service, doc_contract_service, notify_service, signing_service, storage
 
 router = APIRouter()
 
@@ -59,8 +59,15 @@ class DraftPatch(BaseModel):
     variables: dict[str, str | None] | None = None
 
 
+class ApprovalRequestIn(BaseModel):
+    send_after: bool = False  # staff pressed Send: goes out by itself once approved
+    email_subject: str | None = Field(default=None, max_length=255)
+    email_message: str | None = Field(default=None, max_length=2000)
+
+
 class ApprovalIn(BaseModel):
     approve: bool
+    direct: bool = False  # "Approve & send" in the editor: no request needed
     note: str | None = Field(default=None, max_length=1000)
 
 
@@ -88,7 +95,7 @@ async def get_contract_document(contract_id: str, user: User = Depends(current_u
         "variables": c.variables or {}, "approval_status": c.approval_status,
         "approval_required": bool(doc_contract_service.workflow(c).get("approvalRequired")),
         "can_approve": doc_contract_service.can_approve(c, user),
-        "values": doc_contract_service.variable_values(c, recipients, user),
+        "values": doc_contract_service.variable_values(c, recipients),
         "recipients": [contract_service.recipient_dict(r) for r in recipients],
         "workflow": {k: v for k, v in doc_contract_service.workflow(c).items() if k in ("emailSubject", "emailMessage", "signingOrder", "approvalRequired")},
     }
@@ -98,30 +105,33 @@ async def get_contract_document(contract_id: str, user: User = Depends(current_u
 async def save_contract_document(contract_id: str, body: DocumentIn, user: User = Depends(current_user)):
     c = await _get_or_404(contract_id, user)
     try:
-        c = await doc_contract_service.save_document(c, body.content, body.page_settings)
+        c = await doc_contract_service.save_document(c, body.content, body.page_settings, user)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"id": str(c.id), "updated_at": c.updated_at}
+    return {"id": str(c.id), "updated_at": c.updated_at, "approval_status": c.approval_status}
 
 
 @router.patch("/{contract_id}/draft", dependencies=[Depends(require("editor_sending"))])
 async def update_draft(contract_id: str, body: DraftPatch, user: User = Depends(current_user)):
     c = await _get_or_404(contract_id, user)
     try:
-        c = await doc_contract_service.update_draft(c, title=body.title, variables=body.variables)
+        c = await doc_contract_service.update_draft(c, title=body.title, variables=body.variables, actor=user)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"id": str(c.id), "title": c.title, "variables": c.variables}
 
 
 @router.post("/{contract_id}/approval/request", dependencies=[Depends(require("editor_sending"))])
-async def request_approval(contract_id: str, user: User = Depends(current_user)):
+async def request_approval(contract_id: str, body: ApprovalRequestIn | None = None, user: User = Depends(current_user)):
     c = await _get_or_404(contract_id, user)
+    body = body or ApprovalRequestIn()
     try:
-        c = await doc_contract_service.request_approval(c, user)
+        c = await doc_contract_service.request_approval(c, user, send_after=body.send_after, subject=body.email_subject,
+                                                        message=body.email_message)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     contract_service._notify(c)
+    notify_service.approval_requested(c, user)
     return {"approval_status": c.approval_status}
 
 
@@ -129,13 +139,38 @@ async def request_approval(contract_id: str, user: User = Depends(current_user))
 async def decide_approval(contract_id: str, body: ApprovalIn, user: User = Depends(current_user)):
     c = await _get_or_404(contract_id, user)
     try:
-        c = await doc_contract_service.decide_approval(c, user, body.approve, body.note)
+        c = await doc_contract_service.decide_approval(c, user, body.approve, body.note, direct=body.direct)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    problem = None
+    if body.approve and c.send_on_approval:
+        try:
+            c = await signing_service.send(c, user, subject=c.send_subject, message=c.send_message)
+        except ValueError as e:  # approved, but not sent: staff can press Send
+            problem = str(e)
     contract_service._notify(c)
-    return {"approval_status": c.approval_status}
+    notify_service.approval_decided(c, user, problem)
+    return {"approval_status": c.approval_status, "status": c.status.value, "send_problem": problem}
+
+
+@router.post("/{contract_id}/reopen", dependencies=[Depends(require("editor_sending"))])
+async def reopen_contract(contract_id: str, user: User = Depends(current_user)):
+    """"Edit & resend": back to a draft so the document can be changed (only while nobody has signed)."""
+    c = await _get_or_404(contract_id, user)
+    try:
+        c = await signing_service.reopen(c, user)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"id": str(c.id), "status": c.status.value}
+
+
+@router.get("/{contract_id}/private-answers")
+async def private_answers(contract_id: str, user: User = Depends(current_user)):
+    """Answers to "masked" fields — everyone else (and the shared PDF) only sees dots."""
+    c = await _get_or_404(contract_id, user)
+    return await doc_contract_service.private_answers(c) if c.doc else []
 
 
 @router.post("/{contract_id}/suggestions/{suggestion_id}/resolve", dependencies=[Depends(require("editor_sending"))])

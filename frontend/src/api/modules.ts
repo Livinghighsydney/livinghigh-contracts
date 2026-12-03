@@ -4,15 +4,16 @@
  * Nothing is deleted — the backend decides (Settings → Modules, backend/app/modules.py) and sends the list with the
  * signed-in user. What each one contains: ROADMAP.md → "Coming soon modules".
  */
-export type ModuleKey = "new_contract" | "own_signing" | "editor" | "editor_sending";
+export type ModuleKey = "new_contract" | "own_signing" | "editor" | "editor_sending" | "forms";
 
 export const MODULE_INFO: Record<ModuleKey, { label: string; text: string }> = {
   new_contract: { label: "New contract", text: "Create a contract from a template and send it for signing." },
   editor: { label: "Document editor", text: "Create and edit templates and content blocks right here, without uploading a PDF." },
   own_signing: { label: "Living High signing", text: "Our own signing page, certificate and audit log." },
   editor_sending: { label: "Send editor documents", text: "Send agreements made in the document editor for signing." },
+  forms: { label: "Forms", text: "A public link that anyone can open to fill in and sign their own copy." },
 };
-export const MODULE_ORDER: ModuleKey[] = ["new_contract", "editor", "own_signing", "editor_sending"];
+export const MODULE_ORDER: ModuleKey[] = ["new_contract", "editor", "own_signing", "editor_sending", "forms"];
 
 /** One switch on Settings → Modules. */
 export interface ModuleSwitch {

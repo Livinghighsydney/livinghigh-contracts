@@ -58,6 +58,10 @@ const eventLabels: Record<string, string> = {
   "approval requested": "Approval requested",
   approved: "Approved for sending",
   "not approved": "Not approved",
+  "changed, approval needed again": "Document changed — approval needed again",
+  "taken back for changes": "Taken back to change the document",
+  "filled in the form": "Form filled in",
+  "copy emailed (automation)": "Signed copy emailed (automation)",
 };
 /** Own engine: say who — "Opened by Jane Smith", "Signing link emailed – Olivia". */
 function eventTitle(e: ContractEvent): string {

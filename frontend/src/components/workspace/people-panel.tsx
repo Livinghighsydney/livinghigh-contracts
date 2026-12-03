@@ -49,6 +49,7 @@ export function PeoplePanel({ contract }: { contract: Contract }) {
   const people = contract.recipients ?? [];
   const open = !["completed", "archived", "cancelled", "rejected"].includes(contract.status);
   const draft = contract.status === "draft";
+  const signersLocked = contract.kind === "document" && !draft; // a new signer needs boxes in the document
   const tenants = people.filter((p) => p.role === "tenant").length;
   const [busy, setBusy] = useState("");
   const [editing, setEditing] = useState<Recipient | null>(null);
@@ -79,15 +80,16 @@ export function PeoplePanel({ contract }: { contract: Contract }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setAdding("tenant")}>
+              <DropdownMenuItem disabled={signersLocked} onClick={() => setAdding("tenant")}>
                 <UserRound /> Another tenant
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setAdding("viewer")}>
                 <Eye /> Viewer (CC)
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setAdding("operator")}>
+              <DropdownMenuItem disabled={signersLocked} onClick={() => setAdding("operator")}>
                 <Building2 /> Another operator
               </DropdownMenuItem>
+              {signersLocked && <p className="max-w-56 px-2 py-1.5 text-[11px] text-muted-foreground">To add someone who signs, use “Edit &amp; resend” first.</p>}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -145,7 +147,7 @@ export function PeoplePanel({ contract }: { contract: Contract }) {
                         <Pencil /> Change name or email
                       </DropdownMenuItem>
                     )}
-                    {p.status !== "signed" && open && (
+                    {p.status !== "signed" && open && !(signersLocked && p.role !== "viewer") && (
                       <>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
@@ -291,7 +293,9 @@ function AddPerson({ contract, role, onClose }: { contract: Contract; role: Reci
   const help =
     role === "viewer"
       ? "They can see the agreement and get the signed copy, but can’t change or sign anything."
-      : role === "tenant"
+      : contract.kind === "document"
+        ? "A page with their own questions and signature is added at the end of the document."
+        : role === "tenant"
         ? "They fill in the tenant questions, upload ID and sign (on an “Additional tenant” page)."
         : "Another Living High person who must sign before the tenants.";
   return (

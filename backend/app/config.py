@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # Seal certificate for the signed PDF (PKCS#12, base64) — made by generate_seal_cert.py. Never commit.
     seal_p12_base64: str = ""
     seal_p12_password: str = ""
+    # Who gets an email when the server reports an error (comma separated). Empty = people who may switch modules.
+    alert_emails: str = ""
     # ID / photo uploads
     max_upload_mb: int = 15
 

@@ -11,6 +11,8 @@ Editor fields are translated to the engine's field format (`engine_field`), so a
 """
 from __future__ import annotations
 
+import copy
+import json
 import logging
 import re
 import secrets
@@ -36,6 +38,9 @@ DEFAULT_WORKFLOW = {"signingOrder": True, "redirectUrl": "", "reminderDays": 0, 
                     "emailMessage": "", "approvalRequired": False, "approvers": [], "documentForwarding": False,
                     "signatureForwarding": False, "suggestEdits": False, "resolveSuggestedEdits": False,
                     "download": True, "attachPdf": True}
+
+
+MASK = "••••••••"  # what everyone else sees instead of a "masked" answer (signing page and PDF)
 
 
 def _notify(contract: Contract) -> None:
@@ -83,7 +88,7 @@ def engine_field(f: dict, all_fields: dict[str, dict]) -> dict:
         "required": bool(f.get("required")) if t != "checkbox" else bool(f.get("required", False)),
         "options": f.get("options") or [], "maxFiles": f.get("maxFiles") or 1,
         "characterLimit": f.get("maxLength") or (2000 if f.get("multiline") else 500),
-        "fontSize": f.get("fontSize"), "default": f.get("value"),
+        "fontSize": f.get("fontSize"), "default": f.get("value"), "masked": t == "text" and bool(f.get("masked")),
     }
     if t == "date":
         e["dateInput"] = True
@@ -112,6 +117,32 @@ def fields_for_recipient(contract: Contract, r: Recipient) -> list[dict]:
     return [f for f in engine_fields(contract) if f.get("roleId") == r.role_id]
 
 
+def content_for(contract: Contract, role_id: str | None) -> dict:
+    """The document as one person may get it: pre-filled answers of other people's masked fields are taken out."""
+    content = (contract.doc or {}).get("content") or {}
+    if not any(f.get("masked") and f.get("value") and f.get("role") != role_id for f in doc_fields(content)):
+        return content
+    content = copy.deepcopy(content)
+    for f in doc_fields(content):
+        if f.get("masked") and f.get("role") != role_id:
+            f.pop("value", None)
+    return content
+
+
+async def private_answers(contract: Contract) -> list[dict]:
+    """Masked answers in full — for staff on the contract page only (the shared PDF shows dots)."""
+    out = []
+    people = {r.role_id: r for r in await Recipient.filter(contract=contract) if r.role_id}
+    for f in engine_fields(contract):
+        r = people.get(f.get("roleId"))
+        if not f["masked"] or not r:
+            continue
+        v = (r.values or {}).get(f["id"], f.get("default"))
+        if v not in (None, ""):
+            out.append({"id": f["id"], "label": f["label"] or "Text", "who": r.name, "role_name": r.role_name, "value": str(v)})
+    return out
+
+
 # ---------------------------------------------------------------- variables
 def _split(name: str) -> tuple[str, str]:
     parts = (name or "").strip().split()
@@ -131,9 +162,12 @@ def pricing_total(content: dict) -> float:
 
     def num(v) -> Decimal:
         try:
-            return Decimal(str(v or "0").replace(",", "").replace("$", "") or "0")
+            return Decimal(re.sub(r"[^0-9.-]", "", str(v if v is not None else "")) or "0")
         except Exception:
             return Decimal(0)
+
+    def cents(v: Decimal) -> Decimal:
+        return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def adj(base: Decimal, a) -> Decimal:
         if not a:
@@ -152,23 +186,24 @@ def pricing_total(content: dict) -> float:
                 for row in d.get("rows") or []:
                     if row.get("kind") == "section":
                         continue
-                    line = num(row.get("price")) * num(row.get("qty") or 1)
+                    line = num(row.get("price")) * num(row.get("qty"))
                     line -= adj(line, row.get("discount"))
                     line += adj(line, row.get("tax"))
-                    sub += line
+                    sub += cents(line)
                 t = sub
-                for s in d.get("summary") or []:
-                    a = adj(sub, s)
-                    t += -a if s.get("kind") == "discount" else a
+                for s in d.get("summary") or []:  # each line works on the total so far, like the editor
+                    a = adj(t, s)
+                    t += cents(-a if s.get("kind") == "discount" else a)
                 total += t
             for v in n.get("content") or []:
                 walk(v)
     walk(content)
-    return float(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    return float(cents(total))
 
 
-def variable_values(contract: Contract, recipients: list[Recipient], sender: User | None = None) -> dict[str, str]:
-    """[Variable] → text for the signing page and the PDF. Unknown / empty variables stay as they are."""
+def variable_values(contract: Contract, recipients: list[Recipient]) -> dict[str, str]:
+    """[Variable] → text for the signing page and the PDF. Unknown / empty variables stay as they are.
+    The sender is frozen in `contract.doc` at creation, so moving a contract to a colleague never changes its text."""
     out: dict[str, str] = {}
     content = (contract.doc or {}).get("content") or {}
     wf = workflow(contract)
@@ -179,9 +214,9 @@ def variable_values(contract: Contract, recipients: list[Recipient], sender: Use
     out["Document.ExpirationDate"] = _fmt((contract.sent_at + timedelta(days=int(wf["expiryDays"]))) if contract.sent_at else None)
     out["Document.SeqNumber"] = (contract.reference or "")[-6:]
     out["Document.Value"] = f"${pricing_total(content):,.2f}"
-    sender_name = sender.name if sender else contract.created_by
-    first, last = _split(sender_name)
-    out.update({"Sender.FirstName": first, "Sender.LastName": last, "Sender.Email": sender.email if sender else "",
+    sender = (contract.doc or {}).get("sender") or {}
+    first, last = _split(sender.get("name") or contract.created_by)
+    out.update({"Sender.FirstName": first, "Sender.LastName": last, "Sender.Email": sender.get("email") or "",
                 "Sender.Company": "Living High"})
     for r in recipients:
         if not r.role_name:
@@ -291,7 +326,7 @@ async def create(owner: User, template_id, title: str | None, people: list[dict]
         template_key=tmpl.template_key, template_id=tmpl.id, title=(title or tmpl.name).strip()[:255],
         tenant_name=first_signer["name"], tenant_email=first_signer["email"], property_address="",
         engine="own", status=ContractStatus.DRAFT, created_by=owner.name, owner=owner,
-        doc={"content": tmpl.content, "page_settings": ps}, variables=clean_vars, attachments=atts,
+        doc={"content": tmpl.content, "page_settings": ps, "sender": {"name": owner.name, "email": owner.email}}, variables=clean_vars, attachments=atts,
     )
     contract.reference = await _unique_reference(contract)
     await contract.save(update_fields=["reference"])
@@ -311,8 +346,23 @@ def _check_draft(contract: Contract) -> None:
         raise ValueError("This contract has been sent — the document can't change any more.")
 
 
-async def save_document(contract: Contract, content: dict, page_settings_in: dict | None) -> Contract:
-    import json
+def _same(a, b) -> bool:
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+
+
+async def reset_approval(contract: Contract, actor: User | None) -> None:
+    """The draft changed: an approval (or a request for one) was for the old version and no longer counts."""
+    if contract.approval_status is None:
+        return
+    contract.approval_status = contract.approval_by = contract.approval_at = contract.approval_note = None
+    contract.send_on_approval = False
+    await contract.save(update_fields=["approval_status", "approval_by", "approval_at", "approval_note",
+                                       "send_on_approval", "updated_at"])
+    await audit.log(contract.id, "contract.approval_reset", {}, actor=actor.name if actor else None)
+    _notify(contract)
+
+
+async def save_document(contract: Contract, content: dict, page_settings_in: dict | None, actor: User | None = None) -> Contract:
 
     from app.services.library_service import _check_page_settings
     _check_draft(contract)
@@ -320,22 +370,35 @@ async def save_document(contract: Contract, content: dict, page_settings_in: dic
         raise ValueError("The document couldn't be read. Reload the page and try again.")
     if len(json.dumps(content)) > 8 * 1024 * 1024:
         raise ValueError("The document is too big to save.")
-    ps = page_settings(contract)
+    old_ps = page_settings(contract)
+    ps = old_ps
     if page_settings_in is not None:
         ps = _check_page_settings(page_settings_in)
-    contract.doc = {"content": content, "page_settings": ps}
+        was = workflow(contract)
+        if was.get("approvalRequired"):  # the template asks for approval: a draft can't switch that off
+            ps["workflow"] = {**DEFAULT_WORKFLOW, **(ps.get("workflow") or {}), "approvalRequired": True,
+                              "approvers": was.get("approvers") or []}
+    changed = not _same(content, (contract.doc or {}).get("content")) or (
+        page_settings_in is not None and not _same(ps, _check_page_settings(old_ps)))
+    contract.doc = {**(contract.doc or {}), "content": content, "page_settings": ps}
     await contract.save(update_fields=["doc", "updated_at"])
+    if changed:
+        await reset_approval(contract, actor)
     _notify(contract)
     return contract
 
 
-async def update_draft(contract: Contract, *, title: str | None = None, variables: dict | None = None) -> Contract:
+async def update_draft(contract: Contract, *, title: str | None = None, variables: dict | None = None,
+                       actor: User | None = None) -> Contract:
     _check_draft(contract)
+    before = (contract.title, dict(contract.variables or {}))
     if title is not None and title.strip():
         contract.title = title.strip()[:255]
     if variables is not None:
         contract.variables = {k: str(v).strip()[:500] for k, v in variables.items() if v is not None and str(v).strip()}
     await contract.save(update_fields=["title", "variables", "updated_at"])
+    if before != (contract.title, dict(contract.variables or {})):
+        await reset_approval(contract, actor)
     return contract
 
 
@@ -352,19 +415,29 @@ def can_approve(contract: Contract, user: User) -> bool:
     return auth_service.can_manage_templates(user)  # Admins and Managers
 
 
-async def request_approval(contract: Contract, actor: User) -> Contract:
+async def request_approval(contract: Contract, actor: User, *, send_after: bool = False, subject: str | None = None,
+                           message: str | None = None) -> Contract:
+    """send_after: staff pressed Send — the contract goes out by itself as soon as someone approves it."""
     _check_draft(contract)
     contract.approval_status = "pending"
     contract.approval_by = contract.approval_at = contract.approval_note = None
-    await contract.save(update_fields=["approval_status", "approval_by", "approval_at", "approval_note", "updated_at"])
+    contract.send_on_approval = send_after
+    if send_after:
+        contract.send_subject = (subject or "").strip()[:255] or None
+        contract.send_message = (message or "").strip() or None
+    await contract.save(update_fields=["approval_status", "approval_by", "approval_at", "approval_note", "send_on_approval",
+                                       "send_subject", "send_message", "updated_at"])
     await audit.log(contract.id, "contract.approval_requested", {}, actor=actor.name)
     return contract
 
 
-async def decide_approval(contract: Contract, actor: User, approve: bool, note: str | None) -> Contract:
+async def decide_approval(contract: Contract, actor: User, approve: bool, note: str | None, *, direct: bool = False) -> Contract:
+    """direct: the approver is looking at the document in the editor ("Approve & send"), so no request is needed."""
     _check_draft(contract)
     if not can_approve(contract, actor):
         raise PermissionError("You can't approve this contract.")
+    if contract.approval_status != "pending" and not direct:
+        raise ValueError("This contract changed after approval was requested. Ask for approval again.")
     contract.approval_status = "approved" if approve else "rejected"
     contract.approval_by, contract.approval_at = actor.name, _now()
     contract.approval_note = (note or "").strip()[:1000] or None
@@ -399,3 +472,97 @@ async def advance(contract: Contract) -> list[Recipient]:
 # ---------------------------------------------------------------- recipient permissions
 def suggestion_id() -> str:
     return "s" + secrets.token_hex(5)
+
+
+# ---------------------------------------------------------------- an extra person who signs
+_FIELD_LABEL = {"signature": "Signature", "initials": "Initials", "text": "Text", "date": "Date", "checkbox": "Tick if this applies",
+                "radio": "Choose one", "dropdown": "Choose one", "file": "Files", "stamp": "Stamp"}
+EXTRA = "extra-"  # role ids made by add_person_role
+
+
+def _text(text: str, **attrs) -> dict:
+    return {"type": "paragraph", **({"attrs": attrs} if attrs else {}), **({"content": [{"type": "text", "text": text}]} if text else {})}
+
+
+def add_person_role(contract: Contract, kind: str) -> dict:
+    """Another tenant / operator on a draft: gives them their own role and a page at the end of the document with
+    the same questions as the first person of that kind (like the "Additional Tenant" page of PDF templates).
+    Staff can move the boxes in the editor. Changes contract.doc in memory and returns the new role."""
+    ps = copy.deepcopy(page_settings(contract))
+    content = copy.deepcopy((contract.doc or {}).get("content") or {"type": "doc", "content": []})
+    all_roles = copy.deepcopy(roles(ps))
+    same = sorted((r for r in all_roles if r.get("kind") == kind), key=lambda r: int(r.get("order") or 1))
+    src = next((r for r in same if not r["id"].startswith(EXTRA)), None) or {
+        "id": "", "name": "Operator" if kind == "staff" else "Tenant", "order": 1 if kind == "staff" else 2}
+    names = {r["name"].lower() for r in all_roles}
+    n = 2
+    while f"{src['name']} {n}".lower() in names:
+        n += 1
+    role = {"id": EXTRA + secrets.token_hex(4), "name": f"{src['name']} {n}"[:60], "kind": kind,
+            "color": ("#f59e0b", "#ea580c")[n % 2] if kind == "staff" else ("#0ea5e9", "#db2777", "#16a34a")[n % 3],
+            "order": int(src.get("order") or 1)}
+    all_roles.append(role)
+
+    # the first person's questions, each once (a signature that repeats on every page is asked for one time)
+    ids: dict[str, str] = {}
+    picked: dict[tuple, dict] = {}
+    for f in doc_fields(content):
+        if f.get("role") != src["id"]:
+            continue
+        key = (f["type"],) if f["type"] in ("signature", "initials") else (f["type"], (f.get("label") or f["id"]).strip().lower())
+        if key not in picked:
+            picked[key] = {**f, "id": "f" + secrets.token_hex(5), "role": role["id"]}
+            picked[key].pop("fieldId", None)
+        ids[f["id"]] = picked[key]["id"]
+    fields = sorted(picked.values(), key=lambda f: f["type"] in ("signature", "initials"))  # signature last
+    if not any(f["type"] == "signature" for f in fields):
+        fields.append({"id": "f" + secrets.token_hex(5), "type": "signature", "role": role["id"], "w": 168, "h": 54,
+                       "required": True, "label": "Signature"})
+    who = role["name"].replace(" ", "")
+    var = lambda part: {"type": "variable", "attrs": {"name": f"{who}.{part}"}}
+    nodes = [
+        {"type": "pageBreak"},
+        {"type": "section", "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": f"Schedule – {role['name']}"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "Forms part of this agreement. Completed electronically by "},
+                                              var("FirstName"), {"type": "text", "text": " "}, var("LastName"), {"type": "text", "text": "."}]},
+        ]},
+    ]
+    for f in fields:
+        if f.get("showIf"):
+            if f["showIf"].get("field") in ids:
+                f["showIf"] = {**f["showIf"], "field": ids[f["showIf"]["field"]]}
+            else:
+                f.pop("showIf")
+        f["x"], f["y"] = 0, 30
+        f["w"] = max(int(f.get("w") or 168), {"text": 260, "dropdown": 260}.get(f["type"], 22))
+        f["h"] = max(int(f.get("h") or 30), 22)
+        nodes.append({"type": "section", "attrs": {"fields": [f]}, "content": [
+            _text((f.get("label") or _FIELD_LABEL.get(f["type"], "Answer"))[:200]), _text("", spaceBefore=f["h"] + 4)]})
+    content["content"] = [*(content.get("content") or []), *nodes]
+    contract.doc = {**(contract.doc or {}), "content": content, "page_settings": {**ps, "roles": all_roles}}
+    return role
+
+
+def remove_person_role(contract: Contract, role_id: str) -> None:
+    """Someone was taken off a draft: their role and boxes go too (and, for an added person, their page)."""
+    ps = copy.deepcopy(page_settings(contract))
+    content = copy.deepcopy((contract.doc or {}).get("content") or {"type": "doc", "content": []})
+    role = next((r for r in roles(ps) if r["id"] == role_id), None)
+    prefix = f"{(role or {}).get('name', '').replace(' ', '')}."
+    out: list[dict] = []
+    for n in content.get("content") or []:
+        fields = (n.get("attrs") or {}).get("fields") or []
+        rest = [f for f in fields if f.get("role") != role_id]
+        if role_id.startswith(EXTRA) and n.get("type") == "section":
+            own_heading = any(v.startswith(prefix) for v in used_variables(n)) and not rest and "Schedule – " in json.dumps(n, ensure_ascii=False)
+            if (fields and not rest) or own_heading:
+                if own_heading and out and out[-1].get("type") == "pageBreak":
+                    out.pop()
+                continue
+        if len(rest) != len(fields):
+            n["attrs"]["fields"] = rest
+        out.append(n)
+    content["content"] = out or [{"type": "section", "content": [{"type": "paragraph"}]}]
+    contract.doc = {**(contract.doc or {}), "content": content,
+                    "page_settings": {**ps, "roles": [r for r in roles(ps) if r["id"] != role_id]}}

@@ -111,6 +111,11 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
   }, []);
   const [zoom, setZoom] = useState(1);
   const [state, setState] = useState<SaveState>("saved");
+  const unsaved = useRef(false); // same as `state`, but readable right away (Send must not go out with old text)
+  const touch = useCallback(() => {
+    unsaved.current = true;
+    setState((s) => (s === "conflict" ? s : "dirty"));
+  }, []);
   const base = useRef(initial.updated_at);
   const timer = useRef<number | undefined>(undefined);
   const pageRef = useRef(page);
@@ -144,7 +149,7 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
         return true;
       },
     },
-    onUpdate: () => setState((s) => (s === "conflict" ? s : "dirty")),
+    onUpdate: () => touch(),
   });
   const editorRef = useRef(editor);
   editorRef.current = editor;
@@ -162,13 +167,14 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
   }, [editor, page.design]);
 
   useEffect(() => {
-    editor?.setEditable(canEdit && !preview, false); // false = no "update" event (nothing to save)
+    editor?.setEditable(canEdit && !preview && !sending, false); // false = no "update" event (nothing to save)
     if (preview) setField(null);
-  }, [editor, canEdit, preview]);
+  }, [editor, canEdit, preview, sending]);
 
   // One save at a time: a second save started before the first returned would send the old
   // "last saved" time and look like someone else's change. Changes made meanwhile are saved right after.
   const inFlight = useRef(false);
+  const running = useRef<Promise<void>>(Promise.resolve());
   const again = useRef(false);
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const save = useCallback(async () => {
@@ -179,12 +185,19 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
       return;
     }
     inFlight.current = true;
+    let finished = () => {};
+    running.current = new Promise<void>((r) => (finished = r));
+    unsaved.current = false;
     setState("saving");
     let ok = false;
     try {
       if (isContract) {
         const saved = await contractApi.saveDocument(initial.id, editor.getJSON(), pageRef.current);
         base.current = saved.updated_at;
+        if (meta) {
+          if (meta.approval_status && !saved.approval_status) toast.info("The document changed, so it needs approval again.");
+          meta.approval_status = saved.approval_status;
+        }
       } else if (isContent) {
         const { roles, ...pageSettings } = pageRef.current;
         await http.patch(`/api/content-items/${initial.id}`, { content: { type: "doc", content: editor.getJSON().content ?? [], roles, page_settings: pageSettings } });
@@ -196,19 +209,31 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
       ok = true;
       setState((s) => (s === "saving" ? "saved" : s)); // typing during the save keeps it "dirty"
     } catch (e) {
+      unsaved.current = true;
       const msg = e instanceof Error ? e.message : "Couldn’t save.";
       if (/someone else saved/i.test(msg)) setState("conflict");
       else setState("error");
       toast.error(msg);
     } finally {
       inFlight.current = false;
+      finished();
       if (again.current) {
         again.current = false;
         if (ok) void saveRef.current();
       }
     }
-  }, [editor, canEdit, initial.id, isContent, isContract]);
+  }, [editor, canEdit, initial.id, isContent, isContract, meta]);
   saveRef.current = save;
+  /** Everything on screen is saved (waits for a running save). False = saving failed. */
+  const saveAll = async () => {
+    for (let i = 0; i < 4; i++) {
+      await running.current;
+      if (!unsaved.current) return true;
+      await saveRef.current();
+      await running.current;
+    }
+    return !unsaved.current;
+  };
 
   // Autosave 1.5 s after the last change (like PandaDoc).
   useEffect(() => {
@@ -370,18 +395,24 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
             onSend={async () => {
               setSending(true);
               try {
-                await save();
+                if (!(await saveAll())) {
+                  toast.error("Not sent: your last changes couldn’t be saved. Try again.");
+                  return;
+                }
+                const email = { subject: meta.workflow.emailSubject ?? "", message: meta.workflow.emailMessage ?? "" };
                 if (meta.approval_required && meta.approval_status !== "approved") {
                   if (meta.can_approve) {
-                    await contractApi.decideApproval(initial.id, true);
-                    await contractApi.send(initial.id, { subject: meta.workflow.emailSubject ?? "", message: meta.workflow.emailMessage ?? "" });
+                    const r = await contractApi.decideApproval(initial.id, true, "", true);
+                    meta.approval_status = "approved";
+                    if (r.send_problem) throw new Error(`Approved, but not sent: ${r.send_problem}`);
+                    if (r.status === "draft") await contractApi.send(initial.id, email);
                     toast.success("Approved and sent.");
                   } else {
-                    await contractApi.requestApproval(initial.id);
+                    await contractApi.requestApproval(initial.id, email);
                     toast.success("Sent for approval. It goes out as soon as it’s approved.");
                   }
                 } else {
-                  await contractApi.send(initial.id, { subject: meta.workflow.emailSubject ?? "", message: meta.workflow.emailMessage ?? "" });
+                  await contractApi.send(initial.id, email);
                   toast.success("Sent.");
                 }
                 // sent: the document is final — no more autosaves from this page
@@ -476,7 +507,7 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
             readOnly={!canEdit}
             onPage={(p) => {
               setPage(p);
-              setState("dirty");
+              touch();
             }}
             onClose={() => setPanel(null)}
             selectedField={field}
@@ -485,7 +516,7 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
             onManage={() => setManage(true)}
           />
         )}
-        {!lookOnly && <SideRail open={panel} onOpen={setPanel} hide={isContent || isContract ? ["workflow", "attachments", "automations", "pricing", "library"] : []} />}
+        {!lookOnly && <SideRail open={panel} onOpen={setPanel} hide={isContent ? ["workflow", "attachments", "automations", "pricing", "library"] : isContract ? ["workflow", "attachments", "automations", "pricing"] : []} />}
       </div>
       <ManageDialog
         open={manage}
@@ -495,7 +526,7 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
         readOnly={!canEdit}
         onChange={(roles, workflow) => {
           setPage({ ...page, roles, workflow });
-          setState("dirty");
+          touch();
         }}
       />
     </div>

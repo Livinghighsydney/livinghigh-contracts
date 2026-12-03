@@ -29,6 +29,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "own_signing": (),                                  # Living High signing (replaces Documenso) for new contracts
     "editor": (),                                       # create + change document templates and content blocks
     "editor_sending": ("new_contract", "editor", "own_signing"),  # contracts made from editor templates
+    "forms": ("new_contract", "editor", "own_signing", "editor_sending"),  # public links anyone can fill in and sign
 }
 
 
@@ -65,11 +66,8 @@ async def switch(module: str, on: bool, *, by: str) -> None:
 def warning(module: str) -> str | None:
     """Why a module isn't ready for real tenants yet (shown next to its switch; it can still be turned on)."""
     notes = []
-    if module in ("own_signing", "editor_sending") and not seal.is_configured():
+    if module in ("own_signing", "editor_sending", "forms") and not seal.is_configured():
         notes.append("The seal certificate isn't set up on the server, so signed PDFs won't be sealed.")
-    if module == "editor_sending":  # remove when fixed (ROADMAP "Found in code review")
-        notes.append("Known problems: “masked” answers are visible to the other people, and a document can be "
-                     "changed after it was approved.")
     return " ".join(notes) or None
 
 

@@ -45,8 +45,57 @@ def test_pricing_total_matches_editor_maths():
     assert doc.pricing_total(content) == 238.5
 
 
+def test_pricing_summary_lines_build_on_each_other():
+    content = {"type": "doc", "content": [{"type": "section", "content": [{"type": "pricingTable", "attrs": {"data": {
+        "rows": [{"kind": "item", "price": "100", "qty": "1"}, {"kind": "item", "price": "AU$ 10", "qty": ""}],
+        "summary": [{"kind": "discount", "value": "10", "type": "percent"}, {"kind": "tax", "value": "10", "type": "percent"},
+                    {"kind": "fee", "value": "5", "type": "flat"}]}}}]}]}
+    # 100 (the empty quantity counts as 0, like in the editor) − 10% = 90 → + 10% of 90 = 99 → + 5 = 104
+    assert doc.pricing_total(content) == 104.0
+
+
+def _contract(fields, **kw):
+    ps = {"roles": [{"id": "operator", "name": "Operator", "kind": "staff", "order": 1},
+                    {"id": "tenant", "name": "Tenant", "kind": "signer", "order": 2}], **kw}
+    return SimpleNamespace(doc={"content": {"type": "doc", "content": [
+        {"type": "section", "attrs": {"fields": fields}, "content": [{"type": "paragraph"}]}]}, "page_settings": ps})
+
+
+def test_masked_answers_are_hidden_from_others(monkeypatch):
+    from app.services import signing_service
+    f = {"id": "m1", "type": "text", "role": "tenant", "masked": True, "value": "pre-filled secret"}
+    e = doc.engine_field(f, {"m1": f})
+    assert signing_service._public_value(e, {"m1": "062-000 12345678"}) == doc.MASK
+    assert signing_service._public_value(e, {}) is None  # nothing filled in: nothing to hide
+    c = _contract([f])
+    assert "secret" not in str(doc.content_for(c, "operator")) and "secret" not in str(doc.content_for(c, None))
+    assert "secret" in str(doc.content_for(c, "tenant")) and "secret" in str(c.doc)  # the contract itself is untouched
+
+
+def test_extra_tenant_gets_a_role_and_page(monkeypatch):
+    monkeypatch.setattr(doc, "Contract", SimpleNamespace)
+    fields = [{"id": "q1", "type": "dropdown", "role": "tenant", "label": "Citizen?", "options": ["Yes", "No"], "x": 5, "y": 5, "w": 100, "h": 30},
+              {"id": "q2", "type": "text", "role": "tenant", "label": "Visa", "showIf": {"field": "q1", "value": "No"}, "x": 5, "y": 5, "w": 100, "h": 30},
+              {"id": "s1", "type": "signature", "role": "tenant", "x": 5, "y": 5, "w": 168, "h": 54},
+              {"id": "s2", "type": "signature", "role": "tenant", "x": 5, "y": 5, "w": 168, "h": 54},
+              {"id": "o1", "type": "signature", "role": "operator", "x": 5, "y": 5, "w": 168, "h": 54}]
+    c = _contract(fields)
+    before = len(c.doc["content"]["content"])
+    role = doc.add_person_role(c, "signer")
+    assert role["name"] == "Tenant 2" and role["order"] == 2 and role in doc.roles(c)
+    mine = [f for f in doc.doc_fields(c.doc["content"]) if f["role"] == role["id"]]
+    assert [f["type"] for f in mine] == ["dropdown", "text", "signature"]  # each question once, signature last
+    assert mine[1]["showIf"] == {"field": mine[0]["id"], "value": "No"}  # the condition points at the new person's answer
+    assert len({f["id"] for f in doc.doc_fields(c.doc["content"])}) == len(fields) + 3
+    assert doc.add_person_role(c, "signer")["name"] == "Tenant 3"
+    doc.remove_person_role(c, next(r["id"] for r in doc.roles(c) if r["name"] == "Tenant 3"))
+    doc.remove_person_role(c, role["id"])
+    assert len(c.doc["content"]["content"]) == before and [f["id"] for f in doc.doc_fields(c.doc["content"])] == ["q1", "q2", "s1", "s2", "o1"]
+
+
 def test_variable_values_people_system_custom():
-    c = SimpleNamespace(doc={"content": {"type": "doc", "content": []}, "page_settings": {"workflow": {"expiryDays": 14}}},
+    c = SimpleNamespace(doc={"content": {"type": "doc", "content": []}, "page_settings": {"workflow": {"expiryDays": 14}},
+                             "sender": {"name": "Jane Staff", "email": "jane@livinghigh.example"}},
                         title="Lodgers Agreement", created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
                         sent_at=datetime(2026, 12, 2, tzinfo=timezone.utc), reference="LH-20261202-ABC123",
                         created_by="Jane Staff", variables={"Weekly.Rent": "$250", "Empty": " "})
@@ -55,6 +104,7 @@ def test_variable_values_people_system_custom():
     v = doc.variable_values(c, people)
     assert v["Tenant.FirstName"] == "Alex" and v["Tenant.LastName"] == "Smith" and v["2ndOccupant.Email"] == "sam@example.org"
     assert v["Document.RefNumber"] == "LH-20261202-ABC123" and v["Document.Name"] == "Lodgers Agreement"
+    assert v["Sender.Email"] == "jane@livinghigh.example" and v["Sender.FirstName"] == "Jane"
     assert v["Weekly.Rent"] == "$250" and "Empty" not in v
     assert v["Document.ExpirationDate"] == "16/12/2026"  # sent + 14 days (Sydney date)
 

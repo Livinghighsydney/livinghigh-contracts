@@ -210,7 +210,7 @@ async def document_pdf(token: str, request: Request):
     wf = doc_contract_service.workflow(contract)
     if contract.status == ContractStatus.ARCHIVED:
         f = await ContractFile.filter(contract=contract, kind=FileKind.SIGNED_PDF).first()
-        if f and (wf.get("download") or not wf.get("attachPdf")):
+        if f and svc.can_download(contract):
             return Response(await storage.download(f.storage_key), media_type="application/pdf",
                             headers={"Cache-Control": "private, no-store",
                                      "Content-Disposition": f'attachment; filename="{contract.reference}-signed.pdf"'})

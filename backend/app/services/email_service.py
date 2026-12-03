@@ -222,14 +222,14 @@ async def send_completed_copy(
     document_title: str,
     signed_pdf: bytes,
     filename: str,
+    signer: bool = True,
 ) -> None:
     ensure_configured()
     msg = _new_message(to_email, to_name, f"Signed copy: {document_title}")
-    text = (
-        f"Hi {_first_name(to_name)},\n\n"
-        "Thanks for signing. Your signed Living High agreement is attached for your records, "
-        f"including the signing certificate.\n\nPlease keep this copy somewhere safe."
-    )
+    intro = ("Thanks for signing. Your signed Living High agreement is attached for your records" if signer else
+             f"“{document_title}” has been signed by everyone. The signed copy is attached for your records")
+    text = (f"Hi {_first_name(to_name)},\n\n{intro}, including the signing certificate.\n\n"
+            "Please keep this copy somewhere safe.")
     msg.set_content(f"{text}\n\n— {settings_service.sender_name()}")
     msg.add_alternative(_layout("Your signed agreement", _paragraphs(text)), subtype="html")
     msg.add_attachment(signed_pdf, maintype="application", subtype="pdf", filename=filename)
@@ -246,6 +246,34 @@ async def send_completed_link(*, to_email: str, to_name: str, document_title: st
     button = (f'<p style="margin:24px 0;"><a href="{html.escape(link, quote=True)}" style="background:#2563eb;color:#ffffff;'
               f'text-decoration:none;padding:12px 24px;border-radius:6px;font-weight:bold;display:inline-block;">View signed copy</a></p>')
     msg.add_alternative(_layout("Your signed document", _paragraphs(text) + button), subtype="html")
+    await _send(msg)
+
+
+def _button(link: str, label: str) -> str:
+    return (f'<p style="margin:24px 0;"><a href="{html.escape(link, quote=True)}" style="background:#2563eb;color:#ffffff;'
+            f'text-decoration:none;padding:12px 24px;border-radius:6px;font-weight:bold;display:inline-block;">{html.escape(label)}</a></p>')
+
+
+async def send_staff_notice(*, to_email: str, to_name: str, subject: str, text: str, link: str, button: str) -> None:
+    """To Living High staff: something happened on a contract (signed, approval needed, server problem …)."""
+    ensure_configured()
+    subject = " ".join(subject.split())[:200]  # names and titles come from people: keep the header on one line
+    msg = _new_message(to_email, to_name, subject)
+    body = f"Hi {_first_name(to_name)},\n\n{text}"
+    msg.set_content(f"{body}\n\n{button}:\n{link}\n\n— {settings_service.sender_name()}")
+    msg.add_alternative(_layout(subject, _paragraphs(body) + _button(link, button)), subtype="html")
+    await _send(msg)
+
+
+async def send_password_reset(*, to_email: str, to_name: str, link: str, minutes: int) -> None:
+    ensure_configured()
+    msg = _new_message(to_email, to_name, "Set a new password for Living High Contracts")
+    first = (f"Hi {_first_name(to_name)},\n\nSomeone asked to set a new password for your Living High Contracts account. "
+             f"Use the button below. It works once, for {minutes} minutes.")
+    last = "If this wasn't you, ignore this email. Your password stays the same."
+    msg.set_content(f"{first}\n\nSet a new password:\n{link}\n\n{last}\n\n— {settings_service.sender_name()}")
+    msg.add_alternative(_layout("Set a new password", _paragraphs(first) + _button(link, "Set a new password") + _paragraphs(last)),
+                        subtype="html")
     await _send(msg)
 
 

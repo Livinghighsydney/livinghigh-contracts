@@ -59,7 +59,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     return () => liveUpdates.stop();
   }, [signedIn]);
   // Public pages: sign-in, accepting a team invite, signing links (tenants/operators/viewers), verify page.
-  if (path === "/login" || path.startsWith("/invite/") || path.startsWith("/sign/") || path.startsWith("/verify/") || path.startsWith("/render/"))
+  if (path === "/login" || path.startsWith("/invite/") || path.startsWith("/reset/") || path.startsWith("/form/") || path.startsWith("/sign/") || path.startsWith("/verify/") || path.startsWith("/render/"))
     return <>{children}</>;
   // Who is signed in is known only in the browser (HttpOnly cookie → /api/auth/me).
   // Server render and first client render both show the loader, so hydration matches.

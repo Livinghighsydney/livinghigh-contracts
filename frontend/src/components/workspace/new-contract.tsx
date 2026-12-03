@@ -43,7 +43,7 @@ import { hasModule } from "@/api/modules";
 type Details = Omit<
   Contract,
   | "id" | "status" | "template_key" | "created_by" | "created_at" | "updated_at" | "engine" | "reference" | "completed_at" | "recipients"
-  | "kind" | "title" | "template_id" | "approval_status" | "approval_required" | "approval_by" | "approval_note" | "suggestions" | "variables" | "sent_at"
+  | "kind" | "title" | "template_id" | "approval_status" | "approval_required" | "approval_by" | "approval_note" | "suggestions" | "variables" | "sent_at" | "send_on_approval"
 >;
 type Person = { name: string; email: string };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

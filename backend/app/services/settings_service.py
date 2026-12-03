@@ -31,6 +31,14 @@ def reply_to() -> str:
     return _cache.get("reply_to") or settings.email_reply_to or settings.email_from
 
 
+def pdf_reminder_days() -> int:
+    """Remind people who haven't signed an uploaded-PDF contract every N days. 0 = off."""
+    try:
+        return max(0, min(30, int(_cache.get("pdf_reminder_days") or 0)))
+    except ValueError:
+        return 0
+
+
 async def update(changes: dict[str, str], *, by: str) -> None:
     """Save only values that actually changed — one small write each, nothing if unchanged."""
     for key, value in changes.items():

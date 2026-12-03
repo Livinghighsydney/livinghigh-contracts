@@ -2125,3 +2125,66 @@
 .doc-badge.contract {
   background: #0f766e;
 }
+
+/* Columns while editing: thin outlines so empty columns can be seen. */
+.ProseMirror[contenteditable="true"] .doc-column {
+  outline: 1px dashed #cbd5e1;
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+.vid-form {
+  display: flex;
+  gap: 6px;
+  width: min(420px, 100%);
+}
+.vid-form input,
+.vid-text input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  padding: 0 8px;
+  font-size: 13px;
+  background: #fff;
+  color: #111827;
+}
+.vid-change {
+  font-size: 12px;
+  text-decoration: underline;
+  color: #6b7280;
+}
+.col-layouts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.col-layouts button {
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+  background: #fff;
+}
+.col-layouts button.on {
+  border-color: var(--primary);
+  font-weight: 600;
+}
+/* Automations panel */
+.au-rule {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 10px 2px;
+  margin-bottom: 10px;
+  background: #fff;
+}
+.au-rule header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}

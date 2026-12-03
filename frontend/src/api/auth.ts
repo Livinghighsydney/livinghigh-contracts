@@ -4,6 +4,7 @@ import { contractApi } from "./contracts";
 import { templateApi } from "./templates";
 import { libraryApi } from "./library";
 import { setModules } from "./modules";
+import { formApi } from "./forms";
 
 export type Role = "admin" | "manager" | "member";
 export const ROLE_LABEL: Record<Role, string> = { admin: "Admin", manager: "Manager", member: "Member" };
@@ -22,6 +23,8 @@ export interface StaffUser {
   modules?: string[];
   /** May use Settings → Modules. */
   can_switch_modules?: boolean;
+  /** Gets an email when someone signs, declines or suggests an edit. */
+  notify_emails?: boolean;
 }
 
 type Status = "unknown" | "signed-in" | "signed-out" | "error";
@@ -39,6 +42,7 @@ function setSignedOut() {
   contractApi.reset();
   templateApi.reset();
   libraryApi.reset();
+  formApi.reset();
   changed();
 }
 
@@ -126,6 +130,7 @@ export const authApi = {
     contractApi.reset();
     templateApi.reset();
     libraryApi.reset();
+    formApi.reset();
     // Load the dashboard while the animation plays; `finish.ready` resolves when it's in.
     const ready = Promise.allSettled([contractApi.refresh(), templateApi.refresh()]).then(() => undefined);
     const finish = () => {
@@ -149,6 +154,33 @@ export const authApi = {
   async changePassword(current_password: string, new_password: string) {
     await http.post("/api/auth/change-password", { current_password, new_password });
     if (user) user = { ...user, must_change_password: false };
+    changed();
+  },
+
+  async setNotifyEmails(on: boolean) {
+    const show = (v: boolean) => {
+      if (user) user = { ...user, notify_emails: v };
+      changed();
+    };
+    show(on); // straight away; back to how it was if saving fails
+    try {
+      await http.put("/api/auth/notifications", { on });
+    } catch (e) {
+      show(!on);
+      throw e;
+    }
+  },
+
+  // ---- Forgot password (public) ----
+  forgotPassword: (email: string) => http.post<{ sent: boolean }>("/api/auth/forgot-password", { email: email.trim() }),
+  checkReset: (token: string) => http.get<{ valid: boolean }>(`/api/auth/reset/${encodeURIComponent(token)}`),
+  async resetPassword(token: string, password: string) {
+    user = await http.post<StaffUser>(`/api/auth/reset/${encodeURIComponent(token)}`, { password });
+    setModules(user.modules);
+    status = "signed-in";
+    contractApi.reset();
+    templateApi.reset();
+    libraryApi.reset();
     changed();
   },
 

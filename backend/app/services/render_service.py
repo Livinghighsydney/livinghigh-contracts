@@ -53,7 +53,7 @@ async def payload(contract: Contract) -> dict:
         u = uploads.get(str(upload_id)) if upload_id else None
         if not u or u.content_type not in ("image/png", "image/jpeg", "image/webp"):
             return None
-        if u.id not in images:
+        if str(u.id) not in images:
             raw = await storage.download(u.storage_key)
             images[str(u.id)] = f"data:{u.content_type};base64,{base64.b64encode(raw).decode()}"
         return images[str(u.id)]
@@ -74,13 +74,15 @@ async def payload(contract: Contract) -> dict:
             ids = v if isinstance(v, list) else [v] if v else []
             names = [uploads[i].filename for i in ids if i in uploads]
             values[f["id"]] = {"text": ("Attached: " + ", ".join(names)) if names else ""}
+        elif f.get("masked") and v not in (None, ""):
+            values[f["id"]] = {"text": doc.MASK}  # the PDF goes to everyone; staff see the answer on the contract page
         elif t == "CHECKBOX":
             values[f["id"]] = {"checked": v is True}
         else:
             values[f["id"]] = {"text": "" if v is None else str(v)}
     ps = dict(doc.page_settings(contract))
     ps.pop("workflow", None)
-    return {"doc": {"content": (contract.doc or {}).get("content"), "page_settings": ps},
+    return {"doc": {"content": doc.content_for(contract, None), "page_settings": ps},
             "variables": doc.variable_values(contract, recipients), "values": values,
             "reference": contract.reference, "title": contract.title}
 

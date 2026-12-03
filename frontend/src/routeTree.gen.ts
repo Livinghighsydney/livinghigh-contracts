@@ -16,8 +16,10 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TeamRouteImport } from './routes/team'
 import { Route as TemplatesRouteImport } from './routes/templates'
 import { Route as ContractsIdRouteImport } from './routes/contracts.$id'
+import { Route as FormTokenRouteImport } from './routes/form.$token'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as RenderIdRouteImport } from './routes/render.$id'
+import { Route as ResetTokenRouteImport } from './routes/reset.$token'
 import { Route as SignTokenRouteImport } from './routes/sign.$token'
 import { Route as TemplatesIndexRouteImport } from './routes/templates.index'
 import { Route as VerifyReferenceRouteImport } from './routes/verify.$reference'
@@ -60,6 +62,11 @@ const ContractsIdRoute = ContractsIdRouteImport.update({
   path: '/contracts/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FormTokenRoute = FormTokenRouteImport.update({
+  id: '/form/$token',
+  path: '/form/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InviteTokenRoute = InviteTokenRouteImport.update({
   id: '/invite/$token',
   path: '/invite/$token',
@@ -68,6 +75,11 @@ const InviteTokenRoute = InviteTokenRouteImport.update({
 const RenderIdRoute = RenderIdRouteImport.update({
   id: '/render/$id',
   path: '/render/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetTokenRoute = ResetTokenRouteImport.update({
+  id: '/reset/$token',
+  path: '/reset/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignTokenRoute = SignTokenRouteImport.update({
@@ -109,8 +121,10 @@ export interface FileRoutesByFullPath {
   '/team': typeof TeamRoute
   '/templates': typeof TemplatesRouteWithChildren
   '/contracts/$id': typeof ContractsIdRoute
+  '/form/$token': typeof FormTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/render/$id': typeof RenderIdRoute
+  '/reset/$token': typeof ResetTokenRoute
   '/sign/$token': typeof SignTokenRoute
   '/verify/$reference': typeof VerifyReferenceRoute
   '/templates/': typeof TemplatesIndexRoute
@@ -125,8 +139,10 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/team': typeof TeamRoute
   '/contracts/$id': typeof ContractsIdRoute
+  '/form/$token': typeof FormTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/render/$id': typeof RenderIdRoute
+  '/reset/$token': typeof ResetTokenRoute
   '/sign/$token': typeof SignTokenRoute
   '/verify/$reference': typeof VerifyReferenceRoute
   '/templates': typeof TemplatesIndexRoute
@@ -143,8 +159,10 @@ export interface FileRoutesById {
   '/team': typeof TeamRoute
   '/templates': typeof TemplatesRouteWithChildren
   '/contracts/$id': typeof ContractsIdRoute
+  '/form/$token': typeof FormTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/render/$id': typeof RenderIdRoute
+  '/reset/$token': typeof ResetTokenRoute
   '/sign/$token': typeof SignTokenRoute
   '/verify/$reference': typeof VerifyReferenceRoute
   '/templates/': typeof TemplatesIndexRoute
@@ -162,8 +180,10 @@ export interface FileRouteTypes {
     | '/team'
     | '/templates'
     | '/contracts/$id'
+    | '/form/$token'
     | '/invite/$token'
     | '/render/$id'
+    | '/reset/$token'
     | '/sign/$token'
     | '/verify/$reference'
     | '/templates/'
@@ -178,8 +198,10 @@ export interface FileRouteTypes {
     | '/settings'
     | '/team'
     | '/contracts/$id'
+    | '/form/$token'
     | '/invite/$token'
     | '/render/$id'
+    | '/reset/$token'
     | '/sign/$token'
     | '/verify/$reference'
     | '/templates'
@@ -195,8 +217,10 @@ export interface FileRouteTypes {
     | '/team'
     | '/templates'
     | '/contracts/$id'
+    | '/form/$token'
     | '/invite/$token'
     | '/render/$id'
+    | '/reset/$token'
     | '/sign/$token'
     | '/verify/$reference'
     | '/templates/'
@@ -213,8 +237,10 @@ export interface RootRouteChildren {
   TeamRoute: typeof TeamRoute
   TemplatesRoute: typeof TemplatesRouteWithChildren
   ContractsIdRoute: typeof ContractsIdRoute
+  FormTokenRoute: typeof FormTokenRoute
   InviteTokenRoute: typeof InviteTokenRoute
   RenderIdRoute: typeof RenderIdRoute
+  ResetTokenRoute: typeof ResetTokenRoute
   SignTokenRoute: typeof SignTokenRoute
   VerifyReferenceRoute: typeof VerifyReferenceRoute
   ContentLibraryIdEditRoute: typeof ContentLibraryIdEditRoute
@@ -272,6 +298,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ContractsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/form/$token': {
+      id: '/form/$token'
+      path: '/form/$token'
+      fullPath: '/form/$token'
+      preLoaderRoute: typeof FormTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/invite/$token': {
       id: '/invite/$token'
       path: '/invite/$token'
@@ -284,6 +317,13 @@ declare module '@tanstack/react-router' {
       path: '/render/$id'
       fullPath: '/render/$id'
       preLoaderRoute: typeof RenderIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset/$token': {
+      id: '/reset/$token'
+      path: '/reset/$token'
+      fullPath: '/reset/$token'
+      preLoaderRoute: typeof ResetTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign/$token': {
@@ -353,8 +393,10 @@ const rootRouteChildren: RootRouteChildren = {
   TeamRoute: TeamRoute,
   TemplatesRoute: TemplatesRouteWithChildren,
   ContractsIdRoute: ContractsIdRoute,
+  FormTokenRoute: FormTokenRoute,
   InviteTokenRoute: InviteTokenRoute,
   RenderIdRoute: RenderIdRoute,
+  ResetTokenRoute: ResetTokenRoute,
   SignTokenRoute: SignTokenRoute,
   VerifyReferenceRoute: VerifyReferenceRoute,
   ContentLibraryIdEditRoute: ContentLibraryIdEditRoute,

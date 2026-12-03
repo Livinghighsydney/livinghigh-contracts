@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from app.models.content_item import ContentItem
 from app.models.folder import SECTIONS, Folder
+from app.models.form import Form
 from app.models.template import Template
 from app.services import live
 
@@ -91,6 +92,7 @@ async def delete_folder(folder_id) -> None:
     has_items = (
         await Template.filter(folder_id=folder.id, is_active=True, archived_at__isnull=True).exists()
         or await ContentItem.filter(folder_id=folder.id, archived_at__isnull=True).exists()
+        or await Form.filter(folder_id=folder.id).exists()
     )
     if has_sub or has_items:
         raise ValueError("Only empty folders can be deleted. Move or archive what's inside first.")
@@ -254,6 +256,24 @@ def _clean_design(d, depth: int = 0):
     return out
 
 
+def _check_automations(rules) -> list[dict]:
+    """Automations panel: when <event> → notify these people / email them the signed copy."""
+    out = []
+    for a in (rules or [])[:20]:
+        if not isinstance(a, dict) or a.get("when") not in ("sent", "viewed", "completed", "declined"):
+            continue
+        action = a.get("action")
+        if action not in ("notify", "email_copy") or (action == "email_copy" and a["when"] != "completed"):
+            continue  # a signed copy only exists when everyone has signed
+        emails = []
+        for e in (a.get("emails") or [])[:10]:
+            e = str(e).strip().lower()[:254]
+            if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) and e not in emails:
+                emails.append(e)
+        out.append({"id": str(a.get("id") or len(out))[:40], "when": a["when"], "action": action, "emails": emails})
+    return out
+
+
 def _check_page_settings(ps: dict) -> dict:
     out = {
         "size": ps.get("size") if ps.get("size") in PAGE_SIZES else "A4",
@@ -311,6 +331,7 @@ def _check_page_settings(ps: dict) -> dict:
             "resolveSuggestedEdits": bool(wf.get("resolveSuggestedEdits", False)),
             "download": bool(wf.get("download", True)),
             "attachPdf": bool(wf.get("attachPdf", True)),
+            "automations": _check_automations(wf.get("automations")),
         }
     # Design (PandaDoc "Design" panel): theme colour, typography, table / pricing / contents styles,
     # background, header and footer. Plain values only, size-limited.

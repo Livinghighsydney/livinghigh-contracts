@@ -9,6 +9,8 @@ import { Variable } from "./variables";
 import Image from "@tiptap/extension-image";
 import { resolveAsset, unresolveAsset } from "./images";
 import { ImageSlot, TemplateMeta } from "./image-slot";
+import { Column, Columns } from "./columns";
+import { VideoBlock } from "./video";
 
 /** Pictures: inline in a paragraph (so the paragraph's alignment moves it), resizable by the corners. */
 const DocImage = Image.extend({
@@ -220,6 +222,9 @@ export function documentExtensions(): Extensions {
     Variable,
     DocImage,
     ImageSlot,
+    Columns,
+    Column,
+    VideoBlock,
     TemplateMeta,
     TableOfContents,
     PageChrome,

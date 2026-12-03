@@ -6,10 +6,10 @@ from tortoise import Tortoise
 from tortoise.contrib.fastapi import RegisterTortoise
 
 from app.database import TORTOISE_ORM
-from app.services import contract_service, settings_service
+from app.services import alert_service, contract_service, settings_service
 from app.config import settings
 from app.modules import require
-from app.controllers import health, contracts, webhooks, templates, auth, team, signing, live as live_ctrl, settings as settings_ctrl, folders, content_items, assets, attachments
+from app.controllers import health, contracts, webhooks, templates, auth, team, signing, live as live_ctrl, settings as settings_ctrl, folders, content_items, assets, attachments, forms
 
 _MIGRATIONS = [
     "ALTER TABLE contracts ADD COLUMN IF NOT EXISTS doc JSONB",
@@ -90,7 +90,9 @@ _MIGRATIONS = [
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS document_saved_at TIMESTAMPTZ",
     "CREATE INDEX IF NOT EXISTS folders_section_parent ON folders (section, parent_id)",
+    "ALTER TABLE contracts ADD COLUMN IF NOT EXISTS send_on_approval BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS can_switch_modules BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_emails BOOLEAN NOT NULL DEFAULT TRUE",
 ]
 
 
@@ -108,17 +110,25 @@ async def lifespan(app: FastAPI):
         await run_migrations()
         await settings_service.load()  # email sender name / reply-to saved on the Settings page
         # Sends contracts that were queued because Documenso rate-limited us.
-        worker = None
+        worker = alerts = None
+        jobs: list[asyncio.Task] = []
         if settings.background_jobs:
+            alerts = alert_service.install()  # email us when the server logs an error
             worker = asyncio.create_task(contract_service.send_queue_loop())
             # One-time catch-up for anything that happened in Documenso while the backend was off.
             asyncio.create_task(contract_service.catch_up_on_start())
-            # Editor templates: automatic reminders (Workflow → reminders)
-            from app.services import signing_service
-            asyncio.create_task(signing_service.reminder_loop())
+            # Automatic reminders: Workflow → reminders (editor templates), Settings → reminders (uploaded PDFs)
+            from app.services import finalise_service, signing_service
+            jobs = [asyncio.create_task(signing_service.reminder_loop()),
+                    # Signed PDFs and signed-copy emails that failed or were cut off by a restart
+                    asyncio.create_task(finalise_service.retry_loop())]
         try:
             yield
         finally:
+            for j in jobs:
+                j.cancel()
+            if alerts:
+                alert_service.remove(alerts)
             if worker:
                 worker.cancel()
 
@@ -145,5 +155,7 @@ app.include_router(team.router, prefix="/api/team", tags=["team"])
 app.include_router(live_ctrl.router, prefix="/api", tags=["live"])
 # Public (no staff login): signing links + verify page. Protected by the link token / email code.
 app.include_router(signing.router, prefix="/api", tags=["signing"])
+app.include_router(forms.router, prefix="/api/forms", tags=["forms"])
+app.include_router(forms.public, prefix="/api/form", tags=["forms"])  # public: /form/<token> links
 app.include_router(assets.router, prefix="/api", tags=["assets"])
 app.include_router(attachments.router, prefix="/api", tags=["attachments"], dependencies=[Depends(require("editor"))])

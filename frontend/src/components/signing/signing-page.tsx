@@ -273,7 +273,11 @@ export function SigningPage({ token }: { token: string }) {
   if (page.stage === "closed")
     return (
       <Frame page={page}>
-        <Message icon={<Lock />} title="This agreement is closed" text="It was cancelled or declined. Please contact Living High if you have questions." />
+        {page.updating ? (
+          <Message icon={<Clock3 />} title="Living High is changing this document" text="You’ll get an email with a new link as soon as it’s ready. Answers you already gave are kept." />
+        ) : (
+          <Message icon={<Lock />} title="This agreement is closed" text="It was cancelled or declined. Please contact Living High if you have questions." />
+        )}
       </Frame>
     );
   if (page.stage === "waiting")

@@ -118,7 +118,7 @@ def test_switching_works_for_everyone_and_wins_over_the_env_var(client, saved, m
     assert client.put("/api/settings/modules/editor", json={"on": True}).status_code == 200
     assert modules.enabled() == ["editor"]
     # turning on something that needs others turns those on too …
-    r = client.put("/api/settings/modules/editor_sending", json={"on": True})
+    r = client.put("/api/settings/modules/forms", json={"on": True})
     assert all(m["on"] for m in r.json()) and modules.enabled() == list(modules.MODULES)
     # … and turning one of those off turns off what depends on it
     client.put("/api/settings/modules/own_signing", json={"on": False})

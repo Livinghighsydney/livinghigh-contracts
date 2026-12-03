@@ -31,6 +31,8 @@ export interface Contract {
   approval_required?: boolean;
   approval_by?: string | null;
   approval_note?: string | null;
+  /** Goes out by itself as soon as it's approved. */
+  send_on_approval?: boolean;
   suggestions?: { id: string; by: string; text: string; quote: string; at: string; resolved_by: string | null; resolved_at: string | null }[];
   variables?: Record<string, string>;
   sent_at?: string | null;

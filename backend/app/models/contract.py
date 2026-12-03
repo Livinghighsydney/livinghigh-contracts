@@ -53,6 +53,7 @@ class Contract(Model):
     approval_by = fields.CharField(max_length=255, null=True)
     approval_at = fields.DatetimeField(null=True)
     approval_note = fields.TextField(null=True)
+    send_on_approval = fields.BooleanField(default=False)  # staff pressed Send: it goes out when someone approves
     suggestions = fields.JSONField(default=list)  # recipients' suggested edits [{id, by, text, quote, at, resolved_by, resolved_at}]
     attachments = fields.JSONField(default=list)  # template attachments copied at creation [{id, name, storage_key, ...}]
     sent_at = fields.DatetimeField(null=True)

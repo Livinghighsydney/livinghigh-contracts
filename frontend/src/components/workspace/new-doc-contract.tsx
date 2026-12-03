@@ -19,7 +19,7 @@ import "@/components/editor/document.css";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 type Person = { name: string; email: string };
 
-function usedVariables(node: { type?: string; attrs?: Record<string, unknown>; content?: unknown[] } | undefined, out = new Set<string>()) {
+export function usedVariables(node: { type?: string; attrs?: Record<string, unknown>; content?: unknown[] } | undefined, out = new Set<string>()) {
   if (!node) return out;
   if (node.type === "variable" && node.attrs?.["name"]) out.add(String(node.attrs["name"]));
   for (const c of (node.content ?? []) as (typeof node)[]) usedVariables(c, out);
@@ -102,7 +102,7 @@ export function NewDocContract({ template, onBack }: { template: Template; onBac
         return;
       }
       if (r.approval_required) {
-        await contractApi.requestApproval(r.id);
+        await contractApi.requestApproval(r.id, { subject, message });
         toast.success("Sent for approval. It goes out as soon as it’s approved.");
       } else {
         await contractApi.send(r.id, { subject, message });

@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { authApi, ROLE_LABEL } from "@/api/auth";
 import { ModuleSwitches } from "@/components/workspace/module-switches";
+import { PasswordInput } from "@/components/workspace/password-input";
 import { toast } from "sonner";
 export const Route = createFileRoute("/settings")({
   head: () =>
@@ -90,6 +91,31 @@ function EmailSettings() {
         check={(v) => (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? "Enter a valid email, or leave it empty." : "")}
         save={(v) => settingsApi.updateEmail({ reply_to: v })}
       />
+      <div className="settings-row">
+        <div>
+          <h3>Reminders for uploaded PDF agreements</h3>
+          <p>Emails people who haven’t signed yet. Templates made in the editor have their own setting (Workflow).</p>
+        </div>
+        <select
+          className="h-9 rounded-md border border-border bg-card px-3 text-sm"
+          aria-label="Reminders for uploaded PDF agreements"
+          value={settings.pdf_reminder_days}
+          disabled={!settings.can_edit}
+          onChange={(e) =>
+            settingsApi.updateEmail({ pdf_reminder_days: Number(e.target.value) }).then(
+              () => toast.success("Reminders saved."),
+              (err: unknown) => toast.error(err instanceof Error ? err.message : "Couldn’t save. Try again."),
+            )
+          }
+        >
+          <option value={0}>Off</option>
+          {[1, 2, 3, 5, 7].map((d) => (
+            <option key={d} value={d}>
+              Every {d} day{d > 1 ? "s" : ""}
+            </option>
+          ))}
+        </select>
+      </div>
     </>
   );
 }
@@ -230,21 +256,42 @@ function AccountSettings() {
       ))}
       <div className="settings-row">
         <div>
+          <h3>Emails to you</h3>
+          <p>When someone signs, declines or suggests an edit on a contract you made. Approval requests always come.</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-primary"
+            checked={me.notify_emails !== false}
+            onChange={(e) => {
+              const on = e.target.checked;
+              authApi.setNotifyEmails(on).then(
+                () => toast.success(on ? "You’ll get these emails." : "Emails switched off."),
+                (err: unknown) => toast.error(err instanceof Error ? err.message : "Couldn’t save. Try again."),
+              );
+            }}
+          />
+          Email me
+        </label>
+      </div>
+      <div className="settings-row">
+        <div>
           <h3>Change password</h3>
           <p>At least 8 characters, with a letter and a number.</p>
         </div>
         <form className="flex w-full max-w-xs flex-col gap-3" onSubmit={(e) => void submit(e)}>
           <label className="field">
             Current password
-            <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
+            <PasswordInput autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
           </label>
           <label className="field">
             New password
-            <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} />
+            <PasswordInput autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} />
           </label>
           <label className="field">
             Confirm new password
-            <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
+            <PasswordInput autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
           </label>
           {error && <p role="alert" className="field-error">{error}</p>}
           <Button disabled={busy} className="self-start">

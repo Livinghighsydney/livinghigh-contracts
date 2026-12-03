@@ -215,7 +215,7 @@ export const contractApi = {
   },
   getDocument: (key: string) => http.get<ContractDocument>(`/api/contracts/${key}/document`),
   saveDocument: (key: string, content: unknown, pageSettings: unknown) =>
-    http.put<{ id: string; updated_at: string }>(`/api/contracts/${key}/document`, { content, page_settings: pageSettings }),
+    http.put<{ id: string; updated_at: string; approval_status: ContractDocument["approval_status"] }>(`/api/contracts/${key}/document`, { content, page_settings: pageSettings }),
   updateDraft: (key: string, patch: { title?: string; variables?: Record<string, string> }) => http.patch(`/api/contracts/${key}/draft`, patch),
   async send(key: string, email: EmailText = {}) {
     try {
@@ -224,20 +224,36 @@ export const contractApi = {
       await cache.refresh();
     }
   },
-  async requestApproval(key: string) {
+  /** Ask for approval. With `email`, it is sent by itself (with that text) as soon as someone approves it. */
+  async requestApproval(key: string, email?: EmailText) {
     try {
-      await http.post(`/api/contracts/${key}/approval/request`, {});
+      await http.post(`/api/contracts/${key}/approval/request`, {
+        send_after: Boolean(email),
+        email_subject: email?.subject?.trim() || null,
+        email_message: email?.message?.trim() || null,
+      });
     } finally {
       await cache.refresh();
     }
   },
-  async decideApproval(key: string, approve: boolean, note = "") {
+  /** `direct`: approve without a request first ("Approve & send"). `status` says if it also went out. */
+  async decideApproval(key: string, approve: boolean, note = "", direct = false) {
     try {
-      await http.post(`/api/contracts/${key}/approval`, { approve, note });
+      return await http.post<{ approval_status: string; status: string; send_problem: string | null }>(`/api/contracts/${key}/approval`, { approve, note, direct });
     } finally {
       await cache.refresh();
     }
   },
+  /** "Edit & resend": take a sent document back to a draft (only while nobody has signed). */
+  async reopen(key: string) {
+    try {
+      await http.post(`/api/contracts/${key}/reopen`, {});
+    } finally {
+      await cache.refresh();
+    }
+  },
+  /** Answers to masked fields — hidden from the other people and in the PDF. */
+  privateAnswers: (key: string) => http.get<{ id: string; label: string; who: string | null; role_name: string | null; value: string }[]>(`/api/contracts/${key}/private-answers`),
   async resolveSuggestion(key: string, sid: string) {
     try {
       await http.post(`/api/contracts/${key}/suggestions/${sid}/resolve`, {});

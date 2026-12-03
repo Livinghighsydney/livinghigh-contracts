@@ -11,7 +11,7 @@ MODELS = [
     "app.models.user",
     "app.models.setting",
     "app.models.folder",
-    "app.models.content_item", "app.models.asset",
+    "app.models.content_item", "app.models.asset", "app.models.form",
 ]
 
 

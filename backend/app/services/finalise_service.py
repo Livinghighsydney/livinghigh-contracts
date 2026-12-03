@@ -9,7 +9,7 @@ Steps (safe to repeat — files that already exist are reused):
 """
 import asyncio
 import logging
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 from app.config import settings
 from app.models.contract import Contract, ContractStatus
@@ -17,7 +17,7 @@ from app.models.event import Event
 from app.models.file import ContractFile, FileKind
 from app.models.recipient import Recipient, Upload
 from app.models.template import Template
-from app.services import audit, certificate_pdf as cert, email_service, field_rules, pdf_fill, storage
+from app.services import audit, certificate_pdf as cert, email_service, field_rules, notify_service, pdf_fill, storage
 from app.services.certificate_pdf import SYDNEY
 from app.utils import seal
 from app.utils.hashing import sha256_hex
@@ -56,16 +56,58 @@ async def finalise(contract_id: str) -> None:
         if await Event.filter(contract=contract, type="email.completed_copy_sent").exists():
             return
         try:
-            await contract_service._send_completed_copy(contract, signed_pdf)
+            await contract_service._send_completed_copy(contract, signed_pdf, only_missing=True)
+            done = {(e.payload or {}).get("to_hash") for e in await Event.filter(contract=contract, type="email.automation_copy_sent")}
+            await notify_service.send_copies(contract, signed_pdf, contract_service.signed_filename(contract), done)
         except email_service.EmailError as exc:
             await audit.log(contract.id, "email.completed_copy_failed", {"reason": str(exc)[:200]})
             return
         await audit.log(contract.id, "email.completed_copy_sent", {})
 
 
+# ---------------- things that were cut off by a restart or failed ----------------
+RETRY_SECONDS, MAX_TRIES, QUIET = 600, 6, timedelta(minutes=3)
+
+
+async def retry_unfinished() -> int:
+    """Signed contracts without their PDF, and signed copies that couldn't be emailed: try again, up to 6 times each."""
+    from app.services import signing_service
+
+    before = datetime.now(timezone.utc) - QUIET  # leave alone what is being worked on right now
+    n = 0
+    # The last person signed but the server stopped before the next step.
+    for c in await Contract.filter(engine="own", status__in=[ContractStatus.SENT, ContractStatus.VIEWED], updated_at__lt=before):
+        signers = [r for r in await Recipient.filter(contract=c) if r.role != "viewer" and r.status != "viewer"]
+        if signers and all(r.status == "signed" for r in signers) and max(r.signed_at for r in signers) < before:
+            await signing_service.advance(c)
+            n += 1
+    since = before - timedelta(days=14)
+    watched = ["email.completed_copy_sent", "email.completed_copy_resent", "email.completed_copy_failed", "contract.finalise_failed"]
+    for c in await Contract.filter(engine="own", status__in=[ContractStatus.COMPLETED, ContractStatus.ARCHIVED],
+                                   completed_at__gte=since, completed_at__lt=before):
+        types = [e.type for e in await Event.filter(contract=c, type__in=watched)]
+        if c.status == ContractStatus.ARCHIVED and ("email.completed_copy_sent" in types or "email.completed_copy_resent" in types):
+            continue
+        if sum(t in ("email.completed_copy_failed", "contract.finalise_failed") for t in types) >= MAX_TRIES:
+            continue  # staff can still press "Resend signed copy"
+        await finalise_safely(str(c.id))
+        n += 1
+    return n
+
+
+async def retry_loop() -> None:
+    while True:
+        try:
+            await retry_unfinished()
+        except Exception:
+            logger.exception("Retry run failed")
+        await asyncio.sleep(RETRY_SECONDS)
+
+
 # ---------------- building the files ----------------
 async def _build_and_store(contract: Contract) -> bytes:
     recipients = await Recipient.filter(contract=contract).order_by("role", "slot")
+    await ContractFile.filter(contract=contract).delete()  # half-finished files from a run that was cut off
     if contract.doc:
         return await _build_doc(contract, recipients)
     tmpl = await Template.get(template_key=contract.template_key)
@@ -133,7 +175,8 @@ async def _build_doc(contract: Contract, recipients: list[Recipient]) -> bytes:
     ok, chain = audit.verify_chain(events)
     if not ok:
         logger.error("Audit chain check FAILED for contract %s", contract.id)
-    original_sha = next((e.payload.get("original_sha256") for e in events if e.type == "contract.sent"), None) or ""
+    # the last "sent" counts: "Edit & resend" sends a changed document
+    original_sha = next((e.payload.get("original_sha256") for e in reversed(events) if e.type == "contract.sent"), None) or ""
     data = await _certificate_data(contract, recipients, uploads, events, image,
                                    original_sha, sha256_hex(agreement), chain, pdf_fill.page_count(agreement))
     certificate = cert.build_certificate(data)
@@ -246,7 +289,10 @@ async def _certificate_data(contract, recipients, uploads, events, image, origin
     from app.services import signing_service
 
     first_email = {}
+    last_sent = max((e.created_at for e in events if e.type == "contract.sent"), default=None)
     for e in events:
+        if last_sent and e.created_at < last_sent:
+            continue  # links from before "Edit & resend"
         if e.type in ("email.signing_request_sent",) and e.recipient_id and str(e.recipient_id) not in first_email:
             first_email[str(e.recipient_id)] = e.created_at
     signers = []
@@ -272,7 +318,7 @@ async def _certificate_data(contract, recipients, uploads, events, image, origin
                         sha256=u.sha256)
         for u in uploads.values() if u.kind in ("photo", "attachment")
     ]
-    sent = next((e.created_at for e in events if e.type == "contract.sent"), None)
+    sent = last_sent
     return cert.CertificateData(
         reference=contract.reference or str(contract.id)[:8],
         status="Completed",
@@ -331,6 +377,9 @@ def _audit_event(e: Event, people: dict[str, Recipient]) -> cert.AuditEvent | No
         "contract.approval_requested": ("Approval requested", "info", staff, []),
         "contract.approved": ("Approved for sending", "completed", staff, []),
         "contract.approval_rejected": ("Not approved", "cancelled", staff, []),
+        "contract.approval_reset": ("Document changed, approval needed again", "info", staff, []),
+        "contract.from_form": (f"Form opened by {who}", "created", who, [" · ".join(where)] if where else []),
+        "contract.reopened": ("Taken back for changes – earlier links stopped working", "info", staff, []),
     }.get(e.type)
     if not m:
         return None

@@ -16,7 +16,7 @@ export function DocExtras({ token, page, onChanged }: { token: string; page: Sig
   const perm = page.permissions ?? { download: false, documentForwarding: false, signatureForwarding: false, suggestEdits: false, resolveSuggestedEdits: false };
   const [modal, setModal] = useState<null | "forward" | "reassign" | "suggest">(null);
   const canSign = page.stage === "sign";
-  const showDownload = perm.download || (page.signed_copy_ready ?? false);
+  const showDownload = perm.download;
   const atts = page.attachments ?? [];
   const sugg = page.suggestions ?? [];
   const actions = showDownload || perm.documentForwarding || (perm.signatureForwarding && canSign) || perm.suggestEdits;
@@ -218,7 +218,7 @@ function SuggestModal({ token, onClose, onDone }: { token: string; onClose: () =
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <Modal title="Suggest an edit" description="Living High sees your suggestion and can change the document before it’s final." onClose={() => !busy && onClose()}>
+    <Modal title="Suggest an edit" description="Living High sees your suggestion. If they change the document, you get a new link — so wait with signing if it matters to you." onClose={() => !busy && onClose()}>
       <form
         className="flex flex-col gap-3"
         onSubmit={async (e) => {
