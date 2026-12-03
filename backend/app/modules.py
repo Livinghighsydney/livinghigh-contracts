@@ -3,7 +3,7 @@
 Nothing is removed: the code stays, this only decides what staff can see and use.
 Switch on with the env var MODULES (Railway → Variables), comma separated, e.g.
 
-    MODULES=editor,own_signing           two modules on
+    MODULES=new_contract,own_signing     two modules on
     MODULES=all                          everything on (local development)
     MODULES=                             (empty / not set) everything new is "Coming soon"
 
@@ -21,9 +21,10 @@ from app.config import settings
 
 # module → modules it can't work without
 MODULES: dict[str, tuple[str, ...]] = {
+    "new_contract": (),                                 # the New contract button/page + Duplicate contract
     "own_signing": (),                                  # Living High signing (replaces Documenso) for new contracts
     "editor": (),                                       # create + change document templates and content blocks
-    "editor_sending": ("editor", "own_signing"),        # contracts made from editor templates
+    "editor_sending": ("new_contract", "editor", "own_signing"),  # contracts made from editor templates
 }
 
 

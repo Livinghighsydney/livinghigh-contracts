@@ -20,6 +20,8 @@ import { ContractSummary } from "./field-settings";
 import { contractApi } from "@/api/contracts";
 import { templateApi } from "@/api/templates";
 import { useResourceVersion } from "@/api/store";
+import { hasModule } from "@/api/modules";
+import { SoonBadge } from "./coming-soon";
 import { date, time, isComplete, fieldValue } from "@/lib/contracts";
 import { toast } from "sonner";
 import { DocContractPanel } from "./doc-contract-panel";
@@ -149,12 +151,19 @@ export function ContractDetail({ id }: { id: string }) {
       >
         <div className="flex items-center gap-3">
           <Status status={c.status} />
-          <Button variant="outline" asChild>
-            <Link to="/new-contract" search={{ duplicate: id }}>
+          {hasModule("new_contract") ? (
+            <Button variant="outline" asChild>
+              <Link to="/new-contract" search={{ duplicate: id }}>
+                <Copy />
+                Duplicate
+              </Link>
+            </Button>
+          ) : (
+            <Button variant="outline" disabled>
               <Copy />
-              Duplicate
-            </Link>
-          </Button>
+              Duplicate <SoonBadge text="Coming soon" />
+            </Button>
+          )}
         </div>
       </PageHeader>
       {c.status === "queued" && (

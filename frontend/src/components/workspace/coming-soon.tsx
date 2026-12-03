@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { hasModule, MODULE_INFO, type ModuleKey } from "@/api/modules";
 
 /** Small "Soon" label next to something that isn't switched on yet. */
-export function SoonBadge() {
-  return <span className="soon-badge">Soon</span>;
+export function SoonBadge({ text = "Soon" }: { text?: string }) {
+  return <span className="soon-badge">{text}</span>;
 }
 
 export function ComingSoon({ module, title, text }: { module?: ModuleKey; title?: string; text?: string }) {

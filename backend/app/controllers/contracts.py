@@ -20,7 +20,7 @@ from app.services import contract_service, doc_contract_service, signing_service
 router = APIRouter()
 
 
-@router.post("/", status_code=201)
+@router.post("/", status_code=201, dependencies=[Depends(require("new_contract"))])
 async def create_contract(body: CreateContractRequest, user: User = Depends(current_user)):
     try:
         contract = await contract_service.create_contract(body, owner=user)

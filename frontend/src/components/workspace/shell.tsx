@@ -32,7 +32,7 @@ import { templateApi } from "@/api/templates";
 import { contractApi } from "@/api/contracts";
 import { liveUpdates } from "@/api/live";
 import { LoginForm } from "./login-form";
-import { comingSoon, MODULE_INFO } from "@/api/modules";
+import { comingSoon, hasModule, MODULE_INFO } from "@/api/modules";
 import { SoonBadge } from "./coming-soon";
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const path = useLocation().pathname;
@@ -74,6 +74,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   if (auth === "signed-out") return <LoginForm />;
   if (((path.startsWith("/templates/") || path.startsWith("/content-library/")) && path.endsWith("/edit")) || (path.startsWith("/contracts/") && path.endsWith("/document"))) return <>{children}</>;
   const staffName = authApi.staffName();
+  const soon = comingSoon().filter((m) => m !== "new_contract"); // that one has its own place in the menu
   const me = authApi.user();
   const nav = [
     { to: "/" as const, label: "Dashboard", icon: LayoutDashboard },
@@ -112,7 +113,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </Link>
         <p className="nav-label">Workspace</p>
         <nav aria-label="Main navigation">
-          {nav.map((n) => (
+          {nav.map((n) => n.to === "/new-contract" && !hasModule("new_contract") ? (
+            <div key={n.to} className="nav-link soon" title={MODULE_INFO.new_contract.text} aria-disabled="true">
+              <n.icon />
+              {n.label}
+              <SoonBadge />
+            </div>
+          ) : (
             <Link
               key={n.to}
               to={n.to}
@@ -128,10 +135,10 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         {/* Finished but not switched on yet (backend setting MODULES — see ROADMAP "Coming soon modules"). */}
-        {comingSoon().length > 0 && (
+        {soon.length > 0 && (
           <div className="nav-soon">
             <p className="nav-label">Coming soon</p>
-            {comingSoon().map((m) => (
+            {soon.map((m) => (
               <div key={m} className="nav-link soon" title={MODULE_INFO[m].text} aria-disabled="true">
                 {MODULE_INFO[m].label}
                 <SoonBadge />

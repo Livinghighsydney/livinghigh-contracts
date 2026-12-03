@@ -11,25 +11,27 @@ Last updated: 2026-12-03
 ## Coming soon modules — built, switched off on the live site **(user decision 2026-12-03)**
 These parts are **finished and tested, but hidden** until the user asks for them. **Never delete this code** — only the switch changes.
 
-**How to show one:** Railway → service `api` → Variables → `MODULES`, comma separated (`MODULES=editor,own_signing`; `all` = everything; empty or missing = all three hidden). Railway restarts by itself; staff reload the page. No frontend deploy needed. Local `.env` has `MODULES=all`.
+**How to show one:** Railway → service `api` → Variables → `MODULES`, comma separated (`MODULES=new_contract,own_signing`; `all` = everything; empty or missing = all four hidden). Railway restarts by itself; staff reload the page. No frontend deploy needed. Local `.env` has `MODULES=all`.
 **Where it lives:** `backend/app/modules.py` (list + `require()` on the API routes) · `frontend/src/api/modules.ts` (names staff see) · `components/workspace/coming-soon.tsx` · tests `backend/tests/test_modules.py`.
 
 | Switch | Shown as | What it contains | Needs first |
 |---|---|---|---|
+| `new_contract` | New contract (button says "Coming soon") | The New contract button + page (dashboard, side menu, template menu), Duplicate contract. Alone it works with uploaded PDF templates through Documenso (live has none visible now: the "Info Sys" test template was hidden, so upload one first) | — |
 | `editor` | Document editor | Create/edit document templates and content blocks: blocks, drag and drop, tables, pictures, pricing tables, cover page / + menu, table of contents, fields, roles + Manage window, conditions, variables, Design (themes, header/footer), Workflow settings, Attachments | — |
 | `own_signing` | Living High signing | Replaces Documenso for **new** contracts: signing page, email code, operator/tenants/viewers, ID + photo uploads, certificate, audit log, sealed PDF, verify page; "switch template to our signing"; duplicating PDF templates. While off, uploaded PDFs and new contracts go through Documenso as before | `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway (else PDFs aren't sealed) |
-| `editor_sending` | Send editor documents | New contract from a document template: person per role, CC, variables, draft editing, approval, sending, signing on the document, reminders, forwarding, suggested edits, Chromium PDF | `editor` + `own_signing` |
+| `editor_sending` | Send editor documents | New contract from a document template: person per role, CC, variables, draft editing, approval, sending, signing on the document, reminders, forwarding, suggested edits, Chromium PDF | `new_contract` + `editor` + `own_signing` |
 
 **Always visible:** the whole Templates page with everything migrated from PandaDoc — document templates + folders, content library, archived (open view-only; folders, move, rename, archive work), Forms / Email templates / Shared with me (empty in PandaDoc; its 3 forms were unused sample drafts).
 **Not affected by the switches:** links already sent to signers, the verify page, Documenso contracts (code stays until the last open one finishes — 2 open in production on 2026-12-03).
 
 **Going live with this state**
 - [x] `requirements.txt` + Dockerfile complete (pyHanko, cryptography, Playwright + Chromium were missing) (2026-12-03)
-- [x] Deploy backend to Railway, all three modules off (2026-12-03)
+- [x] Deploy backend to Railway, all modules off (2026-12-03)
 - [x] Test templates and test content blocks removed from the dev database (2026-12-03)
 - [x] Pictures copied to live storage (`backend/tools/pandadoc/copy_to_live.py --files`) (2026-12-03)
-- [ ] Website live on Vercel; make the GitHub repo private, then push to `main`
-- [ ] Right after the website: `copy_to_live.py --data` — copy the migrated templates, folders, content library and pictures into the live database (they are only in the dev database; leave out the "ZZ …" test templates)
+- [x] Website live on Vercel (deployed with the Vercel CLI from a clean copy, not through GitHub) (2026-12-03)
+- [ ] Make the GitHub repo private, then push to `main`
+- [x] `copy_to_live.py --data` (2026-12-03) — copy the migrated templates, folders, content library and pictures into the live database (they are only in the dev database; leave out the "ZZ …" test templates)
 
 ---
 

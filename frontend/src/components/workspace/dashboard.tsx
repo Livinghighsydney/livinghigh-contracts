@@ -21,6 +21,8 @@ import { PageHeader, Status, Empty } from "./common";
 import { contractApi } from "@/api/contracts";
 import { templateApi } from "@/api/templates";
 import { useResourceVersion } from "@/api/store";
+import { hasModule } from "@/api/modules";
+import { SoonBadge } from "./coming-soon";
 import { date, time, metrics, isComplete } from "@/lib/contracts";
 import type { Contract } from "@/api/types";
 const isoDay = (d: Date) =>
@@ -153,12 +155,19 @@ export function Dashboard() {
               ))}
             </select>
           </div>
-          <Button asChild className="h-10">
-            <Link to="/new-contract">
+          {hasModule("new_contract") ? (
+            <Button asChild className="h-10">
+              <Link to="/new-contract">
+                <Plus />
+                New contract
+              </Link>
+            </Button>
+          ) : (
+            <Button disabled className="h-10">
               <Plus />
-              New contract
-            </Link>
-          </Button>
+              New contract <SoonBadge text="Coming soon" />
+            </Button>
+          )}
         </div>
       </PageHeader>
       {range === "Custom" && (

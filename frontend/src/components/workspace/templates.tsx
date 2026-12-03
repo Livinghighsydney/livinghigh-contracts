@@ -592,7 +592,7 @@ function LibraryRow({
                   {lookOnly ? <FileText /> : <Pencil />}
                   {lookOnly ? "View" : "Edit"}
                 </DropdownMenuItem>
-                {isDoc && !hasModule("editor_sending") ? (
+                {!hasModule("new_contract") || (isDoc && !hasModule("editor_sending")) ? (
                   <DropdownMenuItem disabled>
                     <FilePlus2 />
                     New contract <SoonBadge />

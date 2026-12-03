@@ -31,10 +31,10 @@ def test_switching_on(monkeypatch):
     assert modules.enabled() == list(modules.MODULES)
     monkeypatch.setattr(settings, "modules", " Editor , own_signing, typo")
     assert modules.enabled() == ["own_signing", "editor"]
-    # needs the editor AND our signing → stays off until both are on
-    monkeypatch.setattr(settings, "modules", "editor_sending,own_signing")
-    assert not modules.is_on("editor_sending")
+    # needs New contract, the editor AND our signing → stays off until all are on
     monkeypatch.setattr(settings, "modules", "editor_sending,own_signing,editor")
+    assert not modules.is_on("editor_sending")
+    monkeypatch.setattr(settings, "modules", "editor_sending,own_signing,editor,new_contract")
     assert modules.is_on("editor_sending")
 
 
@@ -44,7 +44,7 @@ ID = "11111111-1111-1111-1111-111111111111"
 @pytest.mark.parametrize("method,path", [
     ("POST", "/api/content-items/"), ("POST", "/api/templates/blank"), ("PUT", f"/api/templates/{ID}/document"),
     ("GET", f"/api/templates/{ID}/attachments"), ("GET", "/api/design-themes"), ("POST", f"/api/templates/{ID}/assets"),
-    ("POST", f"/api/templates/{ID}/engine"), ("POST", "/api/contracts/document"),
+    ("POST", f"/api/templates/{ID}/engine"), ("POST", "/api/contracts/"), ("POST", "/api/contracts/document"),
     ("GET", f"/api/contracts/{ID}/document"), ("PUT", f"/api/contracts/{ID}/document"), ("PATCH", f"/api/contracts/{ID}/draft"),
     ("POST", f"/api/contracts/{ID}/approval/request"), ("POST", f"/api/contracts/{ID}/approval"),
     ("POST", f"/api/contracts/{ID}/suggestions/x/resolve"), ("GET", f"/api/contracts/{ID}/preview.pdf"),

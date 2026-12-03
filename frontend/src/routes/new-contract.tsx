@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { NewContract } from "@/components/workspace/new-contract";
+import { ModulePage } from "@/components/workspace/coming-soon";
 import { metadata } from "@/components/workspace/common";
 import { z } from "zod";
 export const Route = createFileRoute("/new-contract")({
@@ -13,5 +14,9 @@ export const Route = createFileRoute("/new-contract")({
 });
 function NewContractPage() {
   const { duplicate } = Route.useSearch();
-  return <NewContract {...(duplicate ? { duplicateId: duplicate } : {})} />;
+  return (
+    <ModulePage module="new_contract">
+      <NewContract {...(duplicate ? { duplicateId: duplicate } : {})} />
+    </ModulePage>
+  );
 }
