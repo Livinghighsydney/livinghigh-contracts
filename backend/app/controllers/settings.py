@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from app.deps import admin_only, current_user
+from app import modules
+from app.deps import admin_only, current_user, module_switcher
 from app.models.user import Role, User
 from app.config import settings
-from app.services import email_service, settings_service
+from app.services import email_service, live, settings_service
 
 router = APIRouter()
 
@@ -50,3 +51,22 @@ async def update_email_settings(body: EmailSettingsIn, user: User = Depends(admi
         changes["reply_to"] = str(body.reply_to).lower()
     await settings_service.update(changes, by=user.email)
     return _view(user)
+
+
+class ModuleSwitch(BaseModel):
+    on: bool
+
+
+@router.get("/modules")
+async def get_modules(user: User = Depends(module_switcher)):
+    return modules.switches()
+
+
+@router.put("/modules/{module}")
+async def switch_module(module: str, body: ModuleSwitch, user: User = Depends(module_switcher)):
+    """Switch a module on or off for everyone, straight away."""
+    if module not in modules.MODULES:
+        raise HTTPException(status_code=404, detail="Unknown module")
+    await modules.switch(module, body.on, by=user.email)
+    live.modules_changed()
+    return modules.switches()

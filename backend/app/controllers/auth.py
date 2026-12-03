@@ -12,7 +12,7 @@ router = APIRouter()
 
 def _me(user: User) -> dict:
     """The signed-in person + which modules are switched on (the rest show "Coming soon")."""
-    return {**auth_service.user_dict(user), "modules": modules.enabled()}
+    return {**auth_service.user_dict(user), "modules": modules.enabled(), "can_switch_modules": user.can_switch_modules}
 
 
 class LoginBody(BaseModel):

@@ -8,7 +8,7 @@ from app import modules
 from app.config import settings
 from app.deps import current_user, template_manager
 from app.main import app
-from app.services import library_service
+from app.services import library_service, settings_service
 
 
 @pytest.fixture
@@ -85,3 +85,46 @@ def test_content_blocks_can_be_seen_and_organised_but_not_edited(client, monkeyp
     monkeypatch.setattr(library_service, "list_content_items", items)
     assert client.get("/api/content-items/").status_code == 200
     assert client.patch(f"/api/content-items/{ID}", json={"content": {"type": "doc", "content": []}}).status_code == 403
+
+
+# ---------------- Settings → Modules (switches) ----------------
+@pytest.fixture
+def saved(monkeypatch):
+    """Saved settings kept in memory instead of the database."""
+    store: dict[str, str] = {}
+
+    async def update(changes, *, by):
+        store.update(changes)
+    monkeypatch.setattr(settings_service, "_cache", store)
+    monkeypatch.setattr(settings_service, "update", update)
+    monkeypatch.setattr(settings, "modules", "")
+    return store
+
+
+def _sign_in(can_switch: bool):
+    user = SimpleNamespace(name="Test", email="t@example.org", role="admin", can_switch_modules=can_switch)
+    app.dependency_overrides[current_user] = lambda: user
+
+
+def test_only_the_chosen_person_can_switch(client, saved):
+    _sign_in(False)  # an Admin without the right
+    assert client.get("/api/settings/modules").status_code == 403
+    assert client.put("/api/settings/modules/editor", json={"on": True}).status_code == 403
+    assert saved == {}
+
+
+def test_switching_works_for_everyone_and_wins_over_the_env_var(client, saved, monkeypatch):
+    _sign_in(True)
+    assert client.put("/api/settings/modules/editor", json={"on": True}).status_code == 200
+    assert modules.enabled() == ["editor"]
+    # turning on something that needs others turns those on too …
+    r = client.put("/api/settings/modules/editor_sending", json={"on": True})
+    assert all(m["on"] for m in r.json()) and modules.enabled() == list(modules.MODULES)
+    # … and turning one of those off turns off what depends on it
+    client.put("/api/settings/modules/own_signing", json={"on": False})
+    assert modules.enabled() == ["new_contract", "editor"]
+    for m in ("new_contract", "editor"):
+        client.put(f"/api/settings/modules/{m}", json={"on": False})
+    monkeypatch.setattr(settings, "modules", "all")
+    assert modules.enabled() == []  # all off in the app stays off, whatever MODULES says
+    assert client.put("/api/settings/modules/nope", json={"on": True}).status_code == 404

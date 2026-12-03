@@ -1,13 +1,15 @@
 """Finished modules that are shown as "Coming soon" until they're switched on (user decision 2026-12-03).
 
 Nothing is removed: the code stays, this only decides what staff can see and use.
-Switch on with the env var MODULES (Railway → Variables), comma separated, e.g.
+Switched in the app: Settings → Modules (only people with users.can_switch_modules). Saved in app_settings ("modules"),
+works for everyone straight away, no deploy. Until someone uses a switch, the env var MODULES decides:
 
     MODULES=new_contract,own_signing     two modules on
-    MODULES=all                          everything on (local development)
+    MODULES=all                          everything on
     MODULES=                             (empty / not set) everything new is "Coming soon"
 
-The frontend gets the list with the signed-in user (/api/auth/me) — no frontend deploy needed to switch a module on.
+Once a switch has been used, the saved choice wins and MODULES is ignored.
+The frontend gets the list with the signed-in user (/api/auth/me).
 Full list of what each module contains: ROADMAP.md → "Coming soon modules". Keep both in sync with
 frontend/src/api/modules.ts.
 
@@ -18,6 +20,8 @@ Links that were already sent to signers (/api/sign/…, /api/verify/…) always 
 from fastapi import HTTPException
 
 from app.config import settings
+from app.services import settings_service
+from app.utils import seal
 
 # module → modules it can't work without
 MODULES: dict[str, tuple[str, ...]] = {
@@ -28,9 +32,13 @@ MODULES: dict[str, tuple[str, ...]] = {
 }
 
 
+SETTING = "modules"  # app_settings key; "" = all off, missing = use the env var
+
+
 def enabled() -> list[str]:
     """Modules that are on. One that needs another module only counts when that one is on too."""
-    wanted = {m.strip().lower() for m in settings.modules.split(",") if m.strip()}
+    saved = settings_service.get(SETTING)
+    wanted = {m.strip().lower() for m in (settings.modules if saved is None else saved).split(",") if m.strip()}
     if "all" in wanted:
         return list(MODULES)
     return [m for m, needs in MODULES.items() if m in wanted and all(n in wanted for n in needs)]
@@ -38,6 +46,37 @@ def enabled() -> list[str]:
 
 def is_on(module: str) -> bool:
     return module in enabled()
+
+
+def after_switch(module: str, on: bool) -> list[str]:
+    """The list after using one switch. On also turns on what it needs; off also turns off what needs it."""
+    now = set(enabled())
+    if on:
+        now |= {module, *MODULES[module]}
+    else:
+        now -= {module, *(m for m, needs in MODULES.items() if module in needs)}
+    return [m for m in MODULES if m in now]
+
+
+async def switch(module: str, on: bool, *, by: str) -> None:
+    await settings_service.update({SETTING: ",".join(after_switch(module, on))}, by=by)
+
+
+def warning(module: str) -> str | None:
+    """Why a module isn't ready for real tenants yet (shown next to its switch; it can still be turned on)."""
+    notes = []
+    if module in ("own_signing", "editor_sending") and not seal.is_configured():
+        notes.append("The seal certificate isn't set up on the server, so signed PDFs won't be sealed.")
+    if module == "editor_sending":  # remove when fixed (ROADMAP "Found in code review")
+        notes.append("Known problems: “masked” answers are visible to the other people, and a document can be "
+                     "changed after it was approved.")
+    return " ".join(notes) or None
+
+
+def switches() -> list[dict]:
+    """Settings → Modules."""
+    on = enabled()
+    return [{"key": m, "on": m in on, "needs": list(needs), "warning": warning(m)} for m, needs in MODULES.items()]
 
 
 def require(module: str):

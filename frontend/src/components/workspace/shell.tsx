@@ -134,7 +134,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </Link>
           ))}
         </nav>
-        {/* Finished but not switched on yet (backend setting MODULES — see ROADMAP "Coming soon modules"). */}
+        {/* Finished but not switched on yet (Settings → Modules — see ROADMAP "Coming soon modules"). */}
         {soon.length > 0 && (
           <div className="nav-soon">
             <p className="nav-label">Coming soon</p>

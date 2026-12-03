@@ -90,6 +90,7 @@ _MIGRATIONS = [
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ",
     "ALTER TABLE templates ADD COLUMN IF NOT EXISTS document_saved_at TIMESTAMPTZ",
     "CREATE INDEX IF NOT EXISTS folders_section_parent ON folders (section, parent_id)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS can_switch_modules BOOLEAN NOT NULL DEFAULT FALSE",
 ]
 
 

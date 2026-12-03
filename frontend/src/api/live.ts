@@ -1,4 +1,5 @@
 import { API_BASE, http } from "./http";
+import { authApi } from "./auth";
 import { contractApi } from "./contracts";
 import { templateApi } from "./templates";
 import { libraryApi } from "./library";
@@ -56,11 +57,13 @@ async function open() {
     retryMs = 1000;
     refreshSoon(); // catch anything that changed while we were disconnected
     void templateApi.refresh();
+    void authApi.refreshModules();
   };
   ws.onmessage = (e) => {
     try {
       const msg = JSON.parse(String(e.data)) as { type?: string };
       if (msg.type === "contract.updated") refreshSoon();
+      else if (msg.type === "modules.updated") void authApi.refreshModules();
       else if (msg.type === "templates.updated") void libraryApi.refreshAll(); // a template/folder/content item changed
     } catch {
       /* ignore */

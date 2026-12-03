@@ -20,6 +20,8 @@ export interface StaffUser {
   created_at: string;
   /** Modules that are switched on (see modules.ts); the rest show "Coming soon". */
   modules?: string[];
+  /** May use Settings → Modules. */
+  can_switch_modules?: boolean;
 }
 
 type Status = "unknown" | "signed-in" | "signed-out" | "error";
@@ -93,6 +95,20 @@ export const authApi = {
   canManageTeam: () => user?.role === "admin" || user?.role === "manager",
   canManageTemplates: () => user?.role === "admin" || user?.role === "manager",
   isAdmin: () => user?.role === "admin",
+  canSwitchModules: () => user?.can_switch_modules === true,
+  /** Someone switched a module on or off: ask again what this person may see. */
+  async refreshModules() {
+    if (status !== "signed-in") return;
+    try {
+      const u = await http.get<StaffUser>("/api/auth/me");
+      if (status !== "signed-in" || u.id !== user?.id) return;
+      user = u;
+      setModules(u.modules);
+      changed();
+    } catch {
+      /* keep what we have; the next reconnect or page load asks again */
+    }
+  },
 
   /**
    * Sign in. With `defer`, the session is created but the app keeps showing the sign-in page until

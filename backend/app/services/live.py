@@ -51,6 +51,13 @@ def contract_changed(contract_id: str, owner_id: str | None, status: str) -> Non
             asyncio.create_task(_send(client, message))
 
 
+def modules_changed() -> None:
+    """A module was switched on or off — every signed-in browser asks again what it may show."""
+    message = json.dumps({"type": "modules.updated"})
+    for client in list(_clients):
+        asyncio.create_task(_send(client, message))
+
+
 def templates_changed() -> None:
     """A template was uploaded, edited or removed — every signed-in browser reloads its template list."""
     message = json.dumps({"type": "templates.updated"})

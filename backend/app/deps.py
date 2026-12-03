@@ -42,6 +42,12 @@ async def template_manager(user: User = Depends(current_user)) -> User:
     return user
 
 
+async def module_switcher(user: User = Depends(current_user)) -> User:
+    if not user.can_switch_modules:
+        raise HTTPException(status_code=403, detail="You can't switch modules on or off.")
+    return user
+
+
 async def admin_only(user: User = Depends(current_user)) -> User:
     if user.role != Role.ADMIN:
         raise HTTPException(status_code=403, detail="Only Admins can change these settings.")

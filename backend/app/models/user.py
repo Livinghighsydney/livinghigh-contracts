@@ -21,6 +21,9 @@ class User(Model):
     is_owner = fields.BooleanField(default=False)
     is_active = fields.BooleanField(default=True)
     must_change_password = fields.BooleanField(default=False)
+    # May switch "Coming soon" modules on/off in Settings. Only set by create_user.py — no API changes it,
+    # so being an Admin isn't enough.
+    can_switch_modules = fields.BooleanField(default=False)
     invited_by = fields.ForeignKeyField(
         "models.User", related_name="invited_users", null=True, on_delete=fields.SET_NULL
     )

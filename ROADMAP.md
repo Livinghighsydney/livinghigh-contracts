@@ -48,8 +48,10 @@ Last updated: 2026-12-03
 ## Coming soon modules — built, switched off on the live site **(user decision 2026-12-03)**
 These parts **work and were tested locally, but are hidden** until the user asks for them. **Never delete this code** — only the switch changes.
 
-**How to show one:** Railway → service `api` → Variables → `MODULES`, comma separated (`MODULES=new_contract,own_signing`; `all` = everything; empty or missing = all four hidden). Railway restarts by itself; staff reload the page. No frontend deploy needed. Local `.env` has `MODULES=all`.
-**Where it lives:** `backend/app/modules.py` (list + `require()` on the API routes) · `frontend/src/api/modules.ts` (names staff see) · `components/workspace/coming-soon.tsx` · tests `backend/tests/test_modules.py`.
+**How to show one:** log in as the person with the right to switch → **Settings → Modules** → click the switch. It changes for everyone at once, without a reload or deploy. Turning one on also turns on what it needs; turning one off also turns off what needs it (it asks first).
+**Who can switch:** only accounts with `users.can_switch_modules` (Admins without it don't see the switches). Given only by `backend/create_user.py --switch-modules`.
+**Env `MODULES`** (`new_contract,own_signing` / `all` / empty) is only the starting point: once a switch has been used, the saved choice (`app_settings` row `modules`) wins. Delete that row to go back to the env var. Local `.env` has `MODULES=all`.
+**Where it lives:** `backend/app/modules.py` (list + `require()` on the API routes) · `frontend/src/api/modules.ts` (names staff see) · `components/workspace/coming-soon.tsx` · switches `components/workspace/module-switches.tsx` + `/api/settings/modules` · tests `backend/tests/test_modules.py`.
 
 | Switch | Shown as | What it contains | Needs first |
 |---|---|---|---|
@@ -70,7 +72,18 @@ These parts **work and were tested locally, but are hidden** until the user asks
 - [x] Migrated templates, folders and content library copied into the live database (`copy_to_live.py --data`, safe to run again; no test data) (2026-12-03)
 - [x] "New contract" + "Duplicate contract" hidden behind their own switch; "Info Sys" test template hidden on live (2026-12-03)
 - [x] Living High browser-tab icon instead of the Lovable one (2026-12-03)
+- [x] Switches in Settings → Modules for one person, built and tested locally (2026-12-03)
+- [ ] Put the switches live (backend, then website) and create the switch account in the live database — **needs the user's go**
 - [ ] Make the GitHub repo private, then push to `main`
+
+### Found in code review (2026-12-03) — read in the code, not tested yet, not fixed
+Fix 1 and 2 before `editor_sending` goes on. When fixed, remove the text in `modules.py` → `warning()`.
+- [ ] 1. The "masked" field setting does nothing: other people on the document can see the answers
+- [ ] 2. A draft can be changed after approval and sent without a new approval (`doc_contract_service.save_document`)
+- [ ] 3. If the server restarts while a signed PDF is being made, it is not retried: the contract stays "Completed" until staff press "Resend signed copy"
+- [ ] 4. `[Sender.Email]` is empty on the signing page and in the PDF
+- [ ] 5. "Add another tenant" on an editor document gives that person no role, so no boxes to fill in
+- [ ] 6. Pricing table with several summary lines: backend and frontend can calculate different totals
 
 ---
 
@@ -352,6 +365,7 @@ Living High no longer needs Documenso. We sign, seal and archive everything ours
 | 2026-11-30 | **Drop Documenso** — our own signing page, PDF sealing, certificate, audit log and verify page (Phase 13). Multiple signers, attachments and live photos added |
 | 2026-12-01 | Build our own PandaDoc-style editor, then migrate every template with the same names and folders (Phase 14) |
 | 2026-12-03 | Finished modules stay hidden as "Coming soon" on live and are shown one by one when the user asks; no code is deleted. The migrated Templates page is visible, New contract is hidden |
+| 2026-12-03 | Modules are switched on/off in the app (Settings → Modules) by one person only, not through Railway |
 | 2026-11-30 | PDFs made with fpdf2 + pypdf (+ pyHanko seal). Never PyMuPDF (AGPL) |
 
 ## Open questions for the user

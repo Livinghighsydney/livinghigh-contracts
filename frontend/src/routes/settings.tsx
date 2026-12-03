@@ -7,6 +7,7 @@ import { Mail, LockKeyhole, UserRound, LoaderCircle, Pencil, Check } from "lucid
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { authApi, ROLE_LABEL } from "@/api/auth";
+import { ModuleSwitches } from "@/components/workspace/module-switches";
 import { toast } from "sonner";
 export const Route = createFileRoute("/settings")({
   head: () =>
@@ -23,6 +24,7 @@ function Settings() {
         eyebrow="Workspace preferences"
         subtitle="Your team’s email and agreement settings."
       />
+      {authApi.canSwitchModules() && <ModuleSwitches />}
       <AccountSettings />
       <div className="settings-list">
         <h2 className="section-title flex items-center gap-2 pb-3">
