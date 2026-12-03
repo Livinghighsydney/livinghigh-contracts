@@ -73,7 +73,7 @@ These parts **work and were tested locally, but are hidden** until the user asks
 - [x] "New contract" + "Duplicate contract" hidden behind their own switch; "Info Sys" test template hidden on live (2026-12-03)
 - [x] Living High browser-tab icon instead of the Lovable one (2026-12-03)
 - [x] Switches in Settings → Modules for one person, built and tested locally (2026-12-03)
-- [ ] Put the switches live (backend, then website) and create the switch account in the live database — **needs the user's go**
+- [x] Switches live (backend + website) and the switch account created in the live database; all four modules still off (2026-12-03)
 - [ ] Make the GitHub repo private, then push to `main`
 
 ### Found in code review (2026-12-03) — read in the code, not tested yet, not fixed
