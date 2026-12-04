@@ -24,7 +24,7 @@ Last updated: 2026-12-03
 - [ ] 11 of the 110 active templates lack fields or content: Residential Tenancy Agreement · Direct debit form · Health and Safety Manual · Health and Safety Handbook · flatshare_agreement + its backup · 2 Employee Handbooks · Chinese + Spanish direct debit backups · DDR_Form_RON
 - [ ] Living High team double-checks the migrated templates against PandaDoc (99 have the same fields per role)
 
-- [~] **Boxes on top of each other** (2026-12-05): `tools/pandadoc/fix_overlaps.py` — 57 weeks/months pairs follow the Weeks/Months choice, 54 stacked bank account/name lists became one list with nothing pre-selected. Done on dev; **live: waits for the user's OK** (`--live --write`). Left: 23 spots in the 2 direct debit forms (among the incomplete templates)
+- [~] **Boxes on top of each other** (2026-12-05): `tools/pandadoc/fix_overlaps.py` — 57 weeks/months pairs follow the Weeks/Months choice, 54 stacked bank account/name lists became one list with nothing pre-selected. Done on dev and live (2026-12-05; old versions in `docs/pandadoc_backup/before_fix_overlaps_*`). Left: 23 spots in the 2 direct debit forms (among the incomplete templates)
 
 **C. Before the hidden modules go live** (switches: next section)
 - [x] `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway, read back (2026-12-03) · `LINK_SECRET` is optional: set it only when no own-signing contract is open (it breaks "Copy link" for those)
