@@ -2,6 +2,27 @@ import { useEffect, useRef, useState } from "react";
 import { Eraser } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
+/** Only the part with ink (plus a little space), so the signature fills its box in the agreement. */
+function trimmed(c: HTMLCanvasElement): HTMLCanvasElement {
+  const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+  let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+  for (let y = 0; y < c.height; y++)
+    for (let x = 0; x < c.width; x++)
+      if (data[(y * c.width + x) * 4 + 3]) {
+        x0 = Math.min(x0, x);
+        x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y);
+        y1 = Math.max(y1, y);
+      }
+  if (x1 < x0) return c;
+  const pad = Math.round(c.height * 0.05);
+  const out = document.createElement("canvas");
+  out.width = x1 - x0 + 1 + pad * 2;
+  out.height = y1 - y0 + 1 + pad * 2;
+  out.getContext("2d")!.drawImage(c, pad - x0, pad - y0);
+  return out;
+}
+
 /** Draw with a finger/mouse, or type the name (rendered in a handwriting font). Returns a PNG. */
 export function SignaturePad({
   defaultName,
@@ -34,9 +55,8 @@ export function SignaturePad({
     const c = canvas.current;
     if (!c) return;
     const ratio = window.devicePixelRatio || 1;
-    const rect = c.getBoundingClientRect();
-    const w = Math.round(rect.width * ratio);
-    const h = Math.round(rect.height * ratio);
+    const w = Math.round(c.clientWidth * ratio); // clientWidth: not affected by page zoom
+    const h = Math.round(c.clientHeight * ratio);
     if (!force && c.width === w && c.height === h) return;
     c.width = w;
     c.height = h;
@@ -54,8 +74,10 @@ export function SignaturePad({
   }, [mode]);
 
   function point(e: React.PointerEvent) {
-    const r = canvas.current!.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    const c = canvas.current!;
+    const r = c.getBoundingClientRect();
+    const k = c.offsetWidth / (r.width || 1); // the panel is scaled when the page is zoomed in
+    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
   }
   function down(e: React.PointerEvent) {
     e.preventDefault();
@@ -88,7 +110,7 @@ export function SignaturePad({
 
   async function finish() {
     if (mode === "draw") {
-      canvas.current!.toBlob((b) => b && onDone(b, "drawn"), "image/png");
+      trimmed(canvas.current!).toBlob((b) => b && onDone(b, "drawn"), "image/png");
       return;
     }
     await document.fonts.load("600 64px 'Dancing Script'").catch(() => undefined);
@@ -114,7 +136,7 @@ export function SignaturePad({
             key={m}
             type="button"
             onClick={() => setMode(m)}
-            className={`rounded px-4 py-1.5 text-xs font-medium ${mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+            className={`rounded px-5 py-2 text-sm font-medium ${mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
           >
             {m === "draw" ? "Draw" : "Type"}
           </button>
@@ -124,12 +146,11 @@ export function SignaturePad({
         <div className="relative">
           <canvas
             ref={canvas}
-            data-vaul-no-drag
-            className="w-full h-44 rounded-md border border-border bg-white touch-none cursor-crosshair"
+            className="block w-full h-40 rounded-md border border-border bg-white touch-none cursor-crosshair"
             onPointerDown={down}
             onPointerMove={move}
             onPointerUp={up}
-            onPointerLeave={up}
+            onPointerCancel={up}
             aria-label={initials ? "Draw your initials" : "Draw your signature"}
           />
           <div className="pointer-events-none absolute left-6 right-6 bottom-9 border-b border-dashed border-muted-foreground/40" />
@@ -145,7 +166,7 @@ export function SignaturePad({
       ) : (
         <div className="flex flex-col gap-2">
           <input
-            className="h-10 rounded-md border border-border px-3 text-sm"
+            className="h-12 rounded-md border border-border px-3 text-base"
             value={typed}
             maxLength={60}
             onChange={(e) => setTyped(e.target.value)}
@@ -163,7 +184,7 @@ export function SignaturePad({
         By clicking “Use this {initials ? "initials" : "signature"}” you agree it is your electronic{" "}
         {initials ? "initials" : "signature"}, with the same effect as signing on paper.
       </p>
-      <Button type="button" disabled={!ready || busy} onClick={() => void finish()}>
+      <Button type="button" className="h-12" disabled={!ready || busy} onClick={() => void finish()}>
         Use this {initials ? "initials" : "signature"}
       </Button>
     </div>

@@ -17,10 +17,11 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
-import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Brand, Modal } from "@/components/workspace/common";
 import { signApi, type FieldValue, type SignField, type SignFile, type SignPage } from "@/api/sign";
-import { FieldInput, fieldTitle, UPLOAD_TYPES } from "./field-input";
+import { ANSWER_FORM, FieldInput, fieldTitle, TYPE_NAME, UPLOAD_TYPES, usesForm } from "./field-input";
+import { AnswerSheet, resetZoom, useVisibleArea } from "./answer-sheet";
+import { findQuestions } from "./questions";
 import { DocExtras } from "./doc-extras";
 import type { JSONContent } from "@tiptap/react";
 
@@ -62,6 +63,9 @@ const PdfViewer = lazy(() => import("@/components/workspace/pdf-viewer"));
 const docOrder = (a: SignField, b: SignField) =>
   a.page - b.page || a.positionY - b.positionY || a.positionX - b.positionX;
 const groupKey = (f: SignField) => `group:${f.group ?? ""}`;
+const NO_VARIABLES: Record<string, string> = {};
+const required = (f: SignField) =>
+  f.type === "SIGNATURE" || (f.required !== false && !(f.staffFill && f.type === "CHECKBOX" && !f.tickOnly));
 const filled = (v: FieldValue | undefined) =>
   v !== null && v !== undefined && v !== "" && v !== false && !(Array.isArray(v) && v.length === 0);
 
@@ -73,6 +77,25 @@ export function SigningPage({ token }: { token: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const openRef = useRef<string | null>(null);
   openRef.current = open;
+  const [guided, setGuided] = useState(false); // "Start"/"Next": one question after the other; otherwise just the tapped box
+  const [problem, setProblem] = useState("");
+  const [questions, setQuestions] = useState<Record<string, string>>({});
+  const docRef = useRef<HTMLElement>(null);
+  const readQuestions = useCallback(() => {
+    if (docRef.current) setQuestions(findQuestions(docRef.current));
+  }, []);
+  const hasDoc = Boolean(page?.doc && page.consented);
+  useEffect(() => {
+    if (!hasDoc) return;
+    // as soon as the boxes are on the page (pictures may still be loading; `onReady` looks once more after that)
+    let tries = 0;
+    const t = setInterval(() => {
+      const there = docRef.current?.querySelector(".docv-fields [data-field-id]");
+      if (there) readQuestions();
+      if (there || ++tries > 100) clearInterval(t);
+    }, 150);
+    return () => clearInterval(t);
+  }, [hasDoc, readQuestions]);
   const [busy, setBusy] = useState(false); // finish / decline
   const [saving, setSaving] = useState<string | null>(null); // field id being saved or uploaded
   const [finished, setFinished] = useState<null | { completed: boolean }>(null);
@@ -115,88 +138,147 @@ export function SigningPage({ token }: { token: string }) {
   const byId = useMemo(() => Object.fromEntries(fields.map((f) => [f.id, f])), [fields]);
 
   /** What a box shows: my own (local) answer, or the value the server gave for others. */
-  const shown = useCallback(
-    (f: SignField): FieldValue => {
-      if (!f.editable) return f.value;
-      if (f.tickOnly && f.staffFill) {
-        const a = values[groupKey(f)];
-        return Array.isArray(a) ? a.includes(f.optionLabel ?? "") : a === f.optionLabel;
-      }
-      if (f.linkTo) return values[f.linkTo] ?? f.value;
-      return values[f.id] ?? null;
-    },
-    [values],
-  );
-  const visible = useCallback(
-    (f: SignField) => {
+  const shownWith = useCallback((f: SignField, values: Record<string, FieldValue>): FieldValue => {
+    if (!f.editable) return f.value;
+    if (f.tickOnly && f.staffFill) {
+      const a = values[groupKey(f)];
+      return Array.isArray(a) ? a.includes(f.optionLabel ?? "") : a === f.optionLabel;
+    }
+    if (f.linkTo) return values[f.linkTo] ?? f.value;
+    return values[f.id] ?? null;
+  }, []);
+  const visibleWith = useCallback(
+    (f: SignField, values: Record<string, FieldValue>) => {
       if (!f.showIf) return true;
       const target = byId[f.showIf.field];
-      const v = target ? shown(target) : null;
+      const v = target ? shownWith(target, values) : null;
       return Array.isArray(v) ? v.includes(String(f.showIf.equals)) : v === f.showIf.equals;
     },
-    [byId, shown],
+    [byId, shownWith],
   );
   /** My boxes to fill, in document order (one entry per staff tick question). */
-  const todo = useMemo(() => {
-    const seen = new Set<string>();
-    return fields.filter((f) => {
-      if (!f.editable || f.type === "DATE" || f.linkTo || !visible(f)) return false;
-      if (f.tickOnly && f.staffFill) {
-        if (seen.has(groupKey(f))) return false;
-        seen.add(groupKey(f));
-      }
-      return true;
-    });
-  }, [fields, visible]);
-  const isDone = useCallback(
-    (f: SignField) => {
-      if (UPLOAD_TYPES.includes(f.type)) return (files[f.id]?.length ?? 0) > 0;
-      if (f.tickOnly && f.staffFill) return filled(values[groupKey(f)]);
-      return filled(values[f.id]);
+  const todoWith = useCallback(
+    (values: Record<string, FieldValue>) => {
+      const seen = new Set<string>();
+      return fields.filter((f) => {
+        if (!f.editable || f.type === "DATE" || f.linkTo || !visibleWith(f, values)) return false;
+        if (f.tickOnly && f.staffFill) {
+          if (seen.has(groupKey(f))) return false;
+          seen.add(groupKey(f));
+        }
+        return true;
+      });
     },
-    [files, values],
+    [fields, visibleWith],
   );
-  const required = (f: SignField) =>
-    f.type === "SIGNATURE" || (f.required !== false && !(f.staffFill && f.type === "CHECKBOX" && !f.tickOnly));
+  const shown = (f: SignField) => shownWith(f, values);
+  const visible = (f: SignField) => visibleWith(f, values);
+  const todo = useMemo(() => todoWith(values), [todoWith, values]);
+  const keyOf = (f: SignField) => (f.tickOnly && f.staffFill ? groupKey(f) : f.id);
+  const isDone = (f: SignField, v = values) => (UPLOAD_TYPES.includes(f.type) ? (files[f.id]?.length ?? 0) > 0 : filled(v[keyOf(f)]));
   const missing = todo.filter((f) => required(f) && !isDone(f));
-  const doneCount = todo.filter(isDone).length;
+  const doneCount = todo.filter((f) => isDone(f)).length;
 
-  function nextAfter(id: string | null): string | null {
-    const order = missing.map((f) => f.id);
-    if (!order.length) return null;
-    const i = id ? todo.findIndex((f) => f.id === id) : -1;
-    return missing.find((f) => todo.indexOf(f) > i)?.id ?? order[0] ?? null;
-  }
-  function openField(id: string) {
+  /** The question in words: the box's own label, or the text next to it in the document. */
+  const question = (f: SignField): string => {
+    const own = fieldTitle(f);
+    if (own !== (TYPE_NAME[f.type] ?? f.type)) return own;
+    if (f.type === "SIGNATURE" || f.type === "INITIALS") return own;
+    return questions[f.id] || (f.dateInput ? "Date" : f.type === "TEXT" ? "Fill in the marked box" : f.type === "DROPDOWN" || f.type === "RADIO" ? "Choose an answer" : own);
+  };
+
+  function openField(id: string, step = false) {
+    resetZoom();
+    setProblem("");
+    setGuided(step);
     setOpen(id);
-    document.querySelector(`[data-sign-id="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  /** After an answer: the next open question (guided), or back to the document. */
+  function advance(f: SignField, latest = values, wasDone = false) {
+    if (openRef.current !== f.id) return; // they've already moved on — don't pull them away
+    if (!guided) return setOpen(null);
+    const list = todoWith(latest);
+    const i = list.findIndex((x) => x.id === f.id);
+    const open = (x: SignField) => x.id !== f.id && !isDone(x, latest);
+    // going through earlier answers (Back): simply the next one; otherwise skip what is already answered
+    const next = (wasDone ? list[i + 1] : list.slice(i + 1).find(open)) ?? list.find((x) => required(x) && open(x));
+    if (next) openField(next.id, true);
+    else setOpen(null);
+  }
+  function back(f: SignField) {
+    const prev = todo[todo.findIndex((x) => x.id === f.id) - 1];
+    if (prev) openField(prev.id, true);
   }
 
-  async function save(f: SignField, value: FieldValue) {
-    setSaving(f.id);
+  // Answers are saved in the background, one after the other, so the next question opens straight away.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const unsent = useRef(new Map<string, { f: SignField; value: FieldValue; before: FieldValue }>());
+  const [pending, setPending] = useState(0);
+  function inLine<T>(job: () => Promise<T>): Promise<T> {
+    setPending((n) => n + 1);
+    const run = queue.current.then(job);
+    queue.current = run.catch(() => undefined).then(() => setPending((n) => n - 1));
+    return run;
+  }
+  useEffect(() => {
+    if (!pending) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault(); // "Leave site?" while answers are on their way
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pending]);
+  /** Send every answer that is waiting, in one go. If one is refused, only that one is asked again. */
+  async function sendAnswers() {
+    const batch = [...unsent.current];
+    unsent.current.clear();
+    const send = async (part: typeof batch) => {
+      const r = await signApi.saveValues(token, Object.fromEntries(part.map(([k, a]) => [k, a.value])));
+      const stored = { ...r.values, ...(r.custom_values ?? {}) };
+      // take over what was stored, except for answers that were changed again in the meantime
+      setValues((v) => ({ ...v, ...Object.fromEntries(Object.entries(stored).filter(([k]) => !unsent.current.has(k))) }));
+    };
+    if (!batch.length) return;
     try {
-      const key = f.tickOnly && f.staffFill ? groupKey(f) : f.id;
-      const r = await signApi.saveValues(token, { [key]: value });
-      setValues((v) => ({ ...v, ...r.values, [key]: value, ...(r.custom_values ?? {}) }));
-      advance(f.id, { ...values, [key]: value });
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "That couldn’t be saved.");
-    } finally {
-      setSaving((s) => (s === f.id ? null : s));
+      await send(batch);
+    } catch (first) {
+      for (const item of batch) {
+        const [key, a] = item;
+        try {
+          if (batch.length === 1) throw first;
+          await send([item]);
+        } catch (e) {
+          if (unsent.current.has(key)) continue; // a newer answer is on its way
+          setValues((v) => ({ ...v, [key]: a.before }));
+          openField(a.f.id, guided);
+          setProblem(e instanceof Error ? e.message : "That couldn’t be saved. Please try again.");
+        }
+      }
     }
   }
-  function advance(id: string, _latest?: Record<string, FieldValue>) {
-    if (openRef.current !== id) return; // they've already moved on — don't pull them away
-    setOpen(null);
-    const next = todo.filter((f) => required(f) && !isDone(f) && f.id !== id);
-    const i = todo.findIndex((f) => f.id === id);
-    const target = next.find((f) => todo.indexOf(f) > i) ?? next[0];
-    if (target) setTimeout(() => openField(target.id), 250);
+
+  function save(f: SignField, value: FieldValue) {
+    const key = keyOf(f);
+    const before = values[key] ?? null;
+    const empty = !filled(value) && !(f.tickOnly && value === false);
+    if (empty && required(f)) {
+      setProblem("Please answer this one — it’s required.");
+      return;
+    }
+    const latest = { ...values, [key]: value };
+    setProblem("");
+    const wasDone = isDone(f);
+    if (JSON.stringify(before) !== JSON.stringify(value)) {
+      setValues(latest);
+      unsent.current.set(key, { f, value, before: unsent.current.get(key)?.before ?? before });
+      void inLine(sendAnswers);
+    }
+    advance(f, latest, wasDone);
   }
   async function upload(f: SignField, blob: Blob, filename: string, extra = {}) {
     setSaving(f.id);
+    setProblem("");
+    const wasDone = isDone(f);
     try {
-      const r = await signApi.upload(token, f.id, blob, filename, extra);
+      const r = await inLine(() => signApi.upload(token, f.id, blob, filename, extra));
       const ids = r.values[f.id];
       const keep = Array.isArray(ids) ? ids : ids ? [ids] : [];
       setFiles((all) => {
@@ -204,10 +286,11 @@ export function SigningPage({ token }: { token: string }) {
         return { ...all, [f.id]: known.filter((x) => keep.includes(x.id)) };
       });
       setValues((v) => ({ ...v, [f.id]: ids ?? null }));
-      if (f.type !== "ATTACHMENT" || keep.length >= (f.maxFiles || 1)) advance(f.id);
-      else toast.success("File added.");
+      if (f.type !== "ATTACHMENT" || (f.maxFiles || 1) === 1) advance(f, values, wasDone);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "The upload didn’t work. Try again.");
+      const text = e instanceof Error ? e.message : "The upload didn’t work. Try again.";
+      if (openRef.current === f.id) setProblem(text);
+      else toast.error(text);
     } finally {
       setSaving((s) => (s === f.id ? null : s));
     }
@@ -215,7 +298,7 @@ export function SigningPage({ token }: { token: string }) {
   async function removeFile(f: SignField, id: string) {
     setSaving(f.id);
     try {
-      const r = await signApi.removeUpload(token, id);
+      const r = await inLine(() => signApi.removeUpload(token, id));
       setFiles((all) => ({ ...all, [f.id]: (all[f.id] ?? []).filter((x) => x.id !== id) }));
       setValues((v) => ({ ...v, [f.id]: r.values[f.id] ?? null }));
     } catch (e) {
@@ -227,6 +310,7 @@ export function SigningPage({ token }: { token: string }) {
   async function finish() {
     setBusy(true);
     try {
+      await queue.current; // every answer has reached us
       const r = await signApi.finish(token);
       setConfirm(false);
       setFinished({ completed: r.completed });
@@ -307,6 +391,7 @@ export function SigningPage({ token }: { token: string }) {
   const mine = page.stage === "sign";
   const extra = Boolean(page.extra_tenant);
   const current = open ? byId[open] : null;
+  const at = current ? todo.findIndex((f) => f.id === current.id) : -1;
   const groupOptions = (f: SignField) =>
     fields.filter((x) => x.tickOnly && x.staffFill && x.group === f.group).map((x) => x.optionLabel ?? "").filter(Boolean);
 
@@ -340,17 +425,17 @@ export function SigningPage({ token }: { token: string }) {
                 <button
                   type="button"
                   onClick={() => openField(f.id)}
-                  className="flex w-full items-center gap-3 py-2.5 text-left text-sm"
+                  className="flex w-full items-center gap-3 py-3 text-left text-sm"
                 >
                   <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${isDone(f) ? "border-green-700 bg-green-700 text-white" : "border-muted-foreground/40"}`}>
                     {isDone(f) && <Check size={12} />}
                   </span>
-                  <span className="flex-1">
-                    {fieldTitle(f)}
-                    {!required(f) && <span className="text-muted-foreground"> (optional)</span>}
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                    <span className="line-clamp-2">{question(f)}</span>
+                    {!required(f) && <span className="text-xs text-muted-foreground">Optional</span>}
                   </span>
-                  <span className="text-xs text-muted-foreground truncate max-w-[40%]">{summary(f, shown(f), files[f.id])}</span>
-                  <ChevronRight size={16} className="text-muted-foreground" />
+                  <span className="text-xs text-muted-foreground truncate max-w-[35%]">{summary(f, shown(f), files[f.id])}</span>
+                  <ChevronRight size={16} className="shrink-0 text-muted-foreground" />
                 </button>
               </li>
             ))}
@@ -366,13 +451,14 @@ export function SigningPage({ token }: { token: string }) {
       {page.kind === "document" && <DocExtras token={token} page={page} onChanged={load} />}
 
       {page.kind === "document" && page.doc ? (
-        <section className="pdf-wrap !p-2 sm:!p-5">
+        <section ref={docRef} className="pdf-wrap max-sm:!-mx-3 max-sm:!rounded-none max-sm:!border-x-0 !p-0 sm:!p-5">
           <ClientOnly fallback={<p className="empty-state">Opening document…</p>}>
             <Suspense fallback={<p className="empty-state">Opening document…</p>}>
               <DocViewer
                 content={page.doc.content}
                 pageSettings={page.doc.page_settings}
-                variables={page.variables ?? {}}
+                variables={page.variables ?? NO_VARIABLES}
+                onReady={readQuestions}
                 renderField={(df) => {
                   const f = byId[df.id];
                   if (!f || !visible(f)) return null;
@@ -383,6 +469,9 @@ export function SigningPage({ token }: { token: string }) {
                       roleName={role?.name ?? "someone else"}
                       roleColor={role?.color}
                       field={f}
+                      label={question(f)}
+                      textSize={df.fontSize ?? (df.h < 22 ? 11 : 13)}
+                      hintSize={Math.min(20, Math.max(11, df.h * 0.6))}
                       value={shown(f)}
                       files={files[f.id]}
                       mine={mine && f.editable}
@@ -427,54 +516,67 @@ export function SigningPage({ token }: { token: string }) {
 
       {mine && (
         <>
-          <div className="h-20" />
-          <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 backdrop-blur px-4 py-3">
-            <div className="mx-auto flex max-w-3xl items-center gap-3">
-              <button type="button" className="text-xs text-muted-foreground underline" onClick={() => setDeclining(true)}>
+          <div className={open ? "h-[65vh]" : "h-20"} /> {/* room to scroll the last boxes above the panel */}
+          {!current && (
+            <BottomBar>
+              <button type="button" className="-ml-2 px-2 py-3 text-xs text-muted-foreground underline" onClick={() => setDeclining(true)}>
                 Decline
               </button>
               <div className="flex-1" />
               {missing.length > 0 ? (
-                <Button onClick={() => openField(nextAfter(open) ?? missing[0]!.id)}>
+                <Button className="h-11 px-5" onClick={() => openField(missing[0]!.id, true)}>
                   {doneCount === 0 ? "Start" : "Next"} <ChevronRight />
                 </Button>
               ) : (
-                <Button disabled={Boolean(saving)} onClick={() => setConfirm(true)}>
-                  <PenLine /> Finish and sign
+                <Button className="h-11 px-5" disabled={Boolean(saving) || pending > 0} onClick={() => (resetZoom(), setConfirm(true))}>
+                  {pending > 0 ? <LoaderCircle className="animate-spin" /> : <PenLine />} Finish and sign
                 </Button>
               )}
-            </div>
-          </div>
+            </BottomBar>
+          )}
         </>
       )}
 
-      <Drawer open={Boolean(current)} onOpenChange={(o) => !o && setOpen(null)} handleOnly>
-        <DrawerContent className="max-h-[92vh]">
-          {current && (
-            <div className="mx-auto w-full max-w-lg overflow-y-auto px-4 pb-6">
-              <DrawerHeader className="px-0">
-                <DrawerTitle>{fieldTitle(current)}</DrawerTitle>
-                <DrawerDescription>
-                  {current.required === false ? "Optional" : "Required"}
-                  {current.owner === "operator" ? " · Living High section" : ""}
-                </DrawerDescription>
-              </DrawerHeader>
-              <FieldInput
-                key={current.id}
-                field={current}
-                value={current.tickOnly && current.staffFill ? (values[groupKey(current)] ?? null) : (values[current.id] ?? null)}
-                files={files[current.id] ?? []}
-                groupOptions={current.tickOnly && current.staffFill ? groupOptions(current) : undefined}
-                personName={page.name}
-                busy={saving === current.id}
-                onSave={(v) => void save(current, v)}
-                onUpload={(b, n, x) => void upload(current, b, n, x)}
-                onRemoveFile={(id) => void removeFile(current, id)}
-              />
-            </div>
-          )}
-        </DrawerContent>
-      </Drawer>
+      {current && (
+        <AnswerSheet
+          id={current.id}
+          step={at >= 0 ? `${at + 1} of ${todo.length}` : ""}
+          title={question(current)}
+          note={[required(current) ? "Required" : "Optional", current.owner === "operator" && page.kind !== "document" ? "Living High section" : ""].filter(Boolean).join(" · ")}
+          error={problem}
+          tall={UPLOAD_TYPES.includes(current.type)}
+          onClose={() => setOpen(null)}
+          onBack={guided ? (at > 0 ? () => back(current) : undefined) : () => setOpen(null)}
+          action={
+            usesForm(current) ? (
+              <Button type="submit" form={ANSWER_FORM} className="h-11 flex-1">
+                {guided ? <>Next <ChevronRight /></> : "Save"}
+              </Button>
+            ) : isDone(current) || !required(current) ? (
+              <Button type="button" className="h-11 flex-1" disabled={saving === current.id} onClick={() => advance(current, values, isDone(current))}>
+                {guided ? <>{isDone(current) ? "Next" : "Skip"} <ChevronRight /></> : "Done"}
+              </Button>
+            ) : (
+              <p className="flex-1 text-right text-xs text-muted-foreground">
+                {UPLOAD_TYPES.includes(current.type) ? "" : "Choose an answer to continue"}
+              </p>
+            )
+          }
+        >
+          <FieldInput
+            key={current.id}
+            field={current}
+            value={values[keyOf(current)] ?? null}
+            files={files[current.id] ?? []}
+            groupOptions={current.tickOnly && current.staffFill ? groupOptions(current) : undefined}
+            personName={page.name}
+            busy={saving === current.id}
+            onSave={(v) => save(current, v)}
+            onUpload={(b, n, x) => void upload(current, b, n, x)}
+            onRemoveFile={(id) => void removeFile(current, id)}
+          />
+        </AnswerSheet>
+      )}
 
       {confirm && (
         <Modal title="Sign the agreement?" description="This adds your signature and the date. You can’t change your answers afterwards." onClose={() => setConfirm(false)}>
@@ -503,6 +605,18 @@ function summary(f: SignField, v: FieldValue, fs?: SignFile[]): string {
   return v ?? "";
 }
 
+/** Start / Next / Finish: stays at the bottom of the screen, also when the page is zoomed in. */
+function BottomBar({ children }: { children: ReactNode }) {
+  const area = useVisibleArea();
+  return (
+    <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-end" style={area}>
+      <div className="pointer-events-auto border-t border-border bg-card px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex max-w-3xl items-center gap-3">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 function SignBox({
   field: f,
   value,
@@ -514,6 +628,9 @@ function SignBox({
   doc = false,
   roleName,
   roleColor,
+  label,
+  textSize,
+  hintSize,
 }: {
   field: SignField;
   value: FieldValue;
@@ -525,9 +642,13 @@ function SignBox({
   doc?: boolean;
   roleName?: string;
   roleColor?: string | undefined;
+  label?: string;
+  /** Editor templates: same text size as the PDF. */
+  textSize?: number;
+  hintSize?: number;
 }) {
   const style = doc
-    ? ({ ...(roleColor ? { ["--rc" as string]: roleColor } : {}), ...(f.fontSize ? { fontSize: f.fontSize } : {}) } as React.CSSProperties)
+    ? ({ ...(roleColor ? { ["--rc" as string]: roleColor } : {}), ...(textSize ? { fontSize: textSize } : {}) } as React.CSSProperties)
     : {
         left: `${f.positionX}%`, top: `${f.positionY}%`, width: `${f.width}%`, height: `${f.height}%`,
         ...(f.whiteout && !mine ? { background: "#fff" } : {}),
@@ -568,16 +689,16 @@ function SignBox({
       className={`sign-box mine ${f.owner === "operator" ? "operator" : ""} ${done ? "done" : ""} ${current ? "current" : ""}`}
       style={style}
       onClick={onOpen}
-      aria-label={fieldTitle(f)}
+      aria-label={label ?? fieldTitle(f)}
     >
-      {content ?? <span className="hint">{hint}</span>}
+      {content ?? <span className="hint" style={hintSize ? { fontSize: hintSize } : undefined}>{hint}</span>}
     </button>
   );
 }
 
 function Frame({ page, children }: { page?: SignPage; children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-muted/40">
+    <div className="sign-page min-h-screen bg-muted/40">
       <header className="sticky top-0 z-20 border-b border-border bg-card">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <Brand />

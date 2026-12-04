@@ -8,7 +8,8 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
+import { EditorContent, Extension, useEditor, type JSONContent } from "@tiptap/react";
+import { Plugin } from "@tiptap/pm/state";
 import { PAGE_MM, withDefaults, type PageSettings } from "@/api/documents";
 import { documentExtensions, toBlocks } from "./extensions";
 import { designStyle } from "./design/design";
@@ -28,6 +29,15 @@ export function fillVariables(node: JSONContent, values: Record<string, string>)
   if (!node.content) return node;
   return { ...node, content: node.content.map((c) => fillVariables(c, values)) };
 }
+
+/**
+ * Nothing is edited here, so a tap must not move the editor's cursor: that redraws the block and throws away the
+ * answer boxes we put into it — the tap would be lost. (Selecting text with the mouse or finger still works.)
+ */
+const NoCursor = Extension.create({
+  name: "noCursor",
+  addProseMirrorPlugins: () => [new Plugin({ filterTransaction: (tr) => !tr.selectionSet || tr.docChanged })],
+});
 
 export type FieldBox = { top: number; left: number; width: number; height: number };
 
@@ -51,7 +61,7 @@ export function DocViewer({
   const page = useMemo(() => withDefaults(pageSettings), [pageSettings]);
   const filled = useMemo(() => fillVariables(toBlocks(content as { type?: string; content?: unknown[] }) as JSONContent, variables), [content, variables]);
   const editor = useEditor({
-    extensions: documentExtensions(),
+    extensions: [...documentExtensions(), NoCursor],
     content: filled,
     editable: false,
     immediatelyRender: false,
@@ -61,6 +71,7 @@ export function DocViewer({
   const wrap = useRef<HTMLDivElement>(null);
   const [tick, setTick] = useState(0);
   const [scale, setScale] = useState(1);
+  const [phone, setPhone] = useState(false);
 
   // header / footer (screen only — Chromium draws them on every printed page), table of contents styles
   useEffect(() => {
@@ -80,10 +91,12 @@ export function DocViewer({
     const bump = () => setTick((t) => t + 1);
     const ro = new ResizeObserver(bump);
     ro.observe(editor.view.dom);
+    editor.on("transaction", bump); // a redraw drops the boxes: put them back
     let alive = true;
     void (async () => {
       const imgs = [...editor.view.dom.querySelectorAll("img")];
-      await Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r))))));
+      await Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => (i.addEventListener("load", r), i.addEventListener("error", r))))));
+      // (never set img.onload here: the picture block uses it to make itself visible)
       await document.fonts?.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       if (alive) {
@@ -93,6 +106,7 @@ export function DocViewer({
     })();
     return () => {
       alive = false;
+      editor.off("transaction", bump);
       ro.disconnect();
     };
   }, [editor, onReady]);
@@ -101,19 +115,25 @@ export function DocViewer({
   const pageW = (page.orientation === "landscape" ? size.h : size.w) * MM;
   const pageH = (page.orientation === "landscape" ? size.w : size.h) * MM;
 
-  // phones: scale the page down to the screen width
+  // phones: scale the page down to the screen width; most of the empty side margins are left out so the text is bigger
+  const cropX = Math.max(0, Math.min(page.margins.left, page.margins.right) * MM - 18);
   useEffect(() => {
     if (mode === "print" || !fitWidth || !wrap.current) return;
     const el = wrap.current;
-    const fit = () => setScale(Math.min(1, (el.clientWidth - 2) / pageW));
+    const fit = () => {
+      const small = el.clientWidth < 600;
+      setPhone(small);
+      setScale(Math.min(1, (el.clientWidth - 2) / (pageW - (small ? cropX * 2 : 0))));
+    };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, fitWidth, pageW]);
+  }, [mode, fitWidth, pageW, cropX]);
 
   const design = designStyle(page.design);
-  const m = page.margins;
+  const crop = mode === "screen" && phone ? cropX : 0;
+  const m = { ...page.margins, left: page.margins.left - crop / MM, right: page.margins.right - crop / MM };
   const style: CSSProperties = {
     ...design.vars,
     ["--doc-font" as string]: `"${page.fontFamily}", "DM Sans", sans-serif`,
@@ -124,7 +144,7 @@ export function DocViewer({
     ["--doc-margin-r" as string]: `${m.right * MM}px`,
     ...(mode === "print"
       ? { width: pageW - (m.left + m.right) * MM, padding: 0 }
-      : { width: pageW, minHeight: pageH, padding: `${m.top * MM}px ${m.right * MM}px ${m.bottom * MM}px ${m.left * MM}px` }),
+      : { width: pageW - crop * 2, minHeight: pageH, padding: `${m.top * MM}px ${m.right * MM}px ${m.bottom * MM}px ${m.left * MM}px` }),
   };
 
   // Fields live inside their own block (block + (x, y), like the editor) so they move with it — also when the
@@ -160,14 +180,14 @@ export function DocViewer({
           {groups.map(({ el, fields }) =>
             createPortal(
               fields.map((f) => (
-                <div key={f.id} className="docv-field" style={{ top: f.y, left: f.x, width: f.w, height: f.h }}>
+                <div key={f.id} data-field-id={f.id} data-field-type={f.type} className="docv-field" style={{ top: f.y, left: f.x, width: f.w, height: f.h }}>
                   {renderField?.(f, { top: f.y, left: f.x, width: f.w, height: f.h })}
                 </div>
               )),
               el,
             ),
           )}
-          {mode === "screen" && editor && <PageFlowMarkers editor={editor} sheetRef={sheet} contentHeight={pageH - (m.top + m.bottom) * MM} padTop={m.top * MM} tick={tick} />}
+          {mode === "screen" && !phone && editor && <PageFlowMarkers editor={editor} sheetRef={sheet} contentHeight={pageH - (m.top + m.bottom) * MM} padTop={m.top * MM} tick={tick} />}
         </div>
       </div>
     </div>

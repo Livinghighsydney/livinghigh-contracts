@@ -76,7 +76,7 @@ export function CameraCapture({
   if (shot)
     return (
       <div className="flex flex-col gap-3">
-        <img src={shot.url} alt="Your photo" className="w-full rounded-md border border-border" />
+        <img src={shot.url} alt="Your photo" className="max-h-[42svh] w-full rounded-md border border-border object-contain" />
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="outline" onClick={() => setShot(null)}>
             <RefreshCw /> Retake
@@ -100,7 +100,7 @@ export function CameraCapture({
             muted
             onLoadedData={() => setReady(true)}
             onPlaying={() => setReady(true)}
-            className="w-full max-h-[55vh] object-cover"
+            className="w-full max-h-[42svh] object-cover"
             style={facing === "user" ? { transform: "scaleX(-1)" } : undefined}
           />
           <Button

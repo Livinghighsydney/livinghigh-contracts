@@ -17,7 +17,7 @@ export default function PdfViewer({
   onPageVisible?: (page: number) => void;
 }) {
   const [sample, setSample] = useState<Uint8Array>();
-  const [pages, setPages] = useState(2);
+  const [pages, setPages] = useState(1); // asking for a page that isn’t there crashes the viewer
   const [width, setWidth] = useState(540);
   const [error, setError] = useState(false);
   const [useSample, setUseSample] = useState(false);

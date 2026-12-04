@@ -2032,3 +2032,11 @@ a.library-name:hover .library-title {
 .nav-link.soon:hover { background: transparent; color: var(--muted-foreground); }
 .library-empty .soon-badge { margin-top: 12px; font-size: 12px; padding: 6px 12px; }
 .tp-body.no-tree { grid-template-columns: 1fr; }
+
+/* ---------- Signing on phones ---------- */
+.sign-page { overflow-x: clip; }
+.answer-sheet { box-shadow: 0 -8px 30px rgb(15 23 42 / 0.18); animation: answer-up 0.18s ease-out; }
+@keyframes answer-up { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .answer-sheet { animation: none; } }
+/* iPhones zoom the page in by themselves when a text box is smaller than 16px */
+@media (max-width: 767px) { body:has(.sign-page) :is(input, textarea, select) { font-size: 16px; } }

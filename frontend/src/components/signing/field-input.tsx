@@ -12,6 +12,12 @@ export const TYPE_NAME: Record<string, string> = {
 };
 export const UPLOAD_TYPES = ["SIGNATURE", "INITIALS", "PHOTO", "ATTACHMENT"];
 
+/** The "Next" button in the answer panel submits this form (text, dates and "tick all that apply"). */
+export const ANSWER_FORM = "sign-answer";
+/** Boxes whose answer is sent by that button; the others save as soon as something is picked or uploaded. */
+export const usesForm = (f: SignField) =>
+  !UPLOAD_TYPES.includes(f.type) && (f.tickOnly ? Boolean(f.staffFill) && f.groupMode === "any" : f.type !== "RADIO" && f.type !== "DROPDOWN");
+
 export function fieldTitle(f: SignField): string {
   if (f.tickOnly && f.staffFill) return f.group || "Tick box";
   return (f.label ?? "").trim() || TYPE_NAME[f.type] || f.type;
@@ -130,7 +136,7 @@ export function FieldInput({
         {files.length >= max && (
           <p className="text-[11px] text-muted-foreground">Adding another replaces the oldest file.</p>
         )}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 [&_button]:h-12">
           <Button type="button" variant={files.length ? "outline" : "default"} disabled={busy} onClick={() => cameraInput.current?.click()}>
             {busy ? <LoaderCircle className="animate-spin" /> : <Camera />} Take photo
           </Button>
@@ -158,7 +164,7 @@ export function FieldInput({
   }
   if (field.tickOnly)
     return (
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2 [&_button]:h-12">
         <Button type="button" variant={value === true ? "default" : "outline"} disabled={busy} onClick={() => onSave(true)}>
           ✓ Tick
         </Button>
@@ -192,6 +198,7 @@ export function FieldInput({
   const isDate = Boolean(field.dateInput);
   return (
     <form
+      id={ANSWER_FORM}
       className="flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault();
@@ -201,7 +208,9 @@ export function FieldInput({
       {isDate ? (
         <input
           type="date"
-          className="h-11 rounded-md border border-border px-3 text-base"
+          data-answer=""
+          aria-labelledby="answer-title"
+          className="h-12 w-full rounded-md border border-border px-3 text-base"
           value={toIso(text)}
           {...(field.docType ? {} : { max: new Date().toISOString().slice(0, 10) })} /* editor templates: future dates allowed (move-in) */
           onChange={(e) => setText(fromIso(e.target.value))}
@@ -211,7 +220,10 @@ export function FieldInput({
         <input
           type={t === "EMAIL" ? "email" : t === "NUMBER" ? "number" : "text"}
           inputMode={t === "NUMBER" ? "decimal" : undefined}
-          className="h-11 rounded-md border border-border px-3 text-base"
+          data-answer=""
+          aria-labelledby="answer-title"
+          enterKeyHint="next"
+          className="h-12 w-full rounded-md border border-border px-3 text-base"
           value={text}
           placeholder={field.placeholder ?? ""}
           maxLength={field.characterLimit ?? 1000}
@@ -219,9 +231,6 @@ export function FieldInput({
           autoFocus
         />
       )}
-      <Button type="submit" disabled={busy}>
-        {busy && <LoaderCircle className="animate-spin" />}Save
-      </Button>
     </form>
   );
 }
@@ -240,9 +249,31 @@ function ChoiceList({
   busy: boolean;
 }) {
   const [sel, setSel] = useState<string[]>(picked);
+  const [find, setFind] = useState("");
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+  const listed = options.filter((o) => words.every((w) => o.toLowerCase().includes(w)));
   return (
-    <div className="flex flex-col gap-2">
-      {options.map((o) => {
+    <form
+      id={many ? ANSWER_FORM : undefined}
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (many) onPick(sel);
+      }}
+    >
+      {options.length > 12 && (
+        <input
+          type="search"
+          className="sticky top-0 z-10 h-12 w-full shrink-0 rounded-md border border-border bg-card px-3 text-base"
+          placeholder="Search the list"
+          aria-label="Search the list"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+        />
+      )}
+      {!listed.length && <p className="py-3 text-sm text-muted-foreground">Nothing found.</p>}
+      {listed.map((o) => {
         const on = sel.includes(o);
         return (
           <button
@@ -254,7 +285,7 @@ function ChoiceList({
               setSel(next);
               if (!many) onPick(next);
             }}
-            className={`flex items-center gap-3 rounded-md border px-3 py-3 text-left text-sm transition-colors ${on ? "border-primary bg-secondary font-medium" : "border-border hover:bg-muted"}`}
+            className={`flex items-center gap-3 rounded-md border px-3 py-3 text-left text-[15px] transition-colors ${on ? "border-primary bg-secondary font-medium" : "border-border hover:bg-muted"}`}
           >
             <span className={`grid h-5 w-5 shrink-0 place-items-center border ${many ? "rounded" : "rounded-full"} ${on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}>
               {on && <span className="text-[11px] leading-none">✓</span>}
@@ -263,11 +294,6 @@ function ChoiceList({
           </button>
         );
       })}
-      {many && (
-        <Button type="button" disabled={busy} onClick={() => onPick(sel)}>
-          Save
-        </Button>
-      )}
-    </div>
+    </form>
   );
 }
