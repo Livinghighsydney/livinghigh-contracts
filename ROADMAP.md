@@ -24,7 +24,7 @@ Last updated: 2026-12-03
 - [ ] 11 of the 110 active templates lack fields or content: Residential Tenancy Agreement · Direct debit form · Health and Safety Manual · Health and Safety Handbook · flatshare_agreement + its backup · 2 Employee Handbooks · Chinese + Spanish direct debit backups · DDR_Form_RON
 - [ ] Living High team double-checks the migrated templates against PandaDoc (99 have the same fields per role)
 
-- [ ] **Boxes on top of each other** (about 147 pairs, e.g. “Minimum stay” weeks + months lists in the Lodgers Agreements): PandaDoc showed only one of them; here both are asked and print over each other → add “Show only if” rules **(ask)**
+- [~] **Boxes on top of each other** (2026-12-05): `tools/pandadoc/fix_overlaps.py` — 57 weeks/months pairs follow the Weeks/Months choice, 54 stacked bank account/name lists became one list with nothing pre-selected. Done on dev; **live: waits for the user's OK** (`--live --write`). Left: 23 spots in the 2 direct debit forms (among the incomplete templates)
 
 **C. Before the hidden modules go live** (switches: next section)
 - [x] `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway, read back (2026-12-03) · `LINK_SECRET` is optional: set it only when no own-signing contract is open (it breaks "Copy link" for those)
@@ -41,7 +41,7 @@ Last updated: 2026-12-03
 - [x] Error alerts by email (`ALERT_EMAILS`, else the people who may switch modules) · `docs/staff-guide.md` · `docs/handover.md` (2026-12-03)
 - [x] All of this is live, backend + website (2026-12-03); `forms` starts switched off
 
-- [x] **Signing on phones** (2026-12-04, NOT live yet — website only): own answer panel (question read from the document, Back / Next, fits zoom + keyboard), pictures visible (also in the PDF), answers in PDF size, first tap on a box works, answers saved in the background, 1-page PDF templates open. Tested: simulated Android + iPhone, full signing to sealed PDF on dev
+- [x] **Signing on phones** (2026-12-04, live 2026-12-05): own answer panel (question read from the document, Back / Next, fits zoom + keyboard), pictures visible (also in the PDF), answers in PDF size, first tap on a box works, answers saved in the background, 1-page PDF templates open. Tested: simulated Android + iPhone, full signing to sealed PDF on dev
 
 **E. Clean-up**
 - [ ] Remove Documenso (code, webhook, env vars, paid plan) when the 2 open live contracts are finished and `own_signing` is on
