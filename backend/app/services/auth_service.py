@@ -164,7 +164,11 @@ def can_manage_team(user: User) -> bool:
 
 
 def can_manage_templates(user: User) -> bool:
-    return user.role in (Role.ADMIN, Role.MANAGER)
+    """Admins and Managers; Members too when "Members can edit templates" is switched on (app/features.py)."""
+    if user.role in (Role.ADMIN, Role.MANAGER):
+        return True
+    from app import features
+    return features.is_on("access.member_templates")
 
 
 def sees_all_contracts(user: User) -> bool:

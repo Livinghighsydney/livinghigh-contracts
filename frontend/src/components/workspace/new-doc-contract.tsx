@@ -14,6 +14,8 @@ import { authApi } from "@/api/auth";
 import type { Template } from "@/api/types";
 import type { Role } from "@/components/editor/fields/fields";
 import { isAutomatic } from "@/components/editor/variables";
+import { useFeature } from "@/api/features";
+import { InDev } from "./feature-switches";
 import "@/components/editor/document.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -28,6 +30,7 @@ export function usedVariables(node: { type?: string; attrs?: Record<string, unkn
 
 export function NewDocContract({ template, onBack }: { template: Template; onBack: () => void }) {
   const navigate = useNavigate();
+  const has = useFeature();
   const [doc, setDoc] = useState<TemplateDocument | null>(null);
   const [error, setError] = useState("");
   const [title, setTitle] = useState(template.name);
@@ -178,8 +181,8 @@ export function NewDocContract({ template, onBack }: { template: Template; onBac
             </Button>
           </div>
         ))}
-        <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setViewers([...viewers, { name: "", email: "" }])}>
-          <Plus /> Add CC
+        <Button type="button" variant="outline" size="sm" className="self-start" disabled={!has("contract.cc")} onClick={() => setViewers([...viewers, { name: "", email: "" }])}>
+          <Plus /> Add CC {!has("contract.cc") && <InDev />}
         </Button>
       </div>
 
@@ -202,13 +205,15 @@ export function NewDocContract({ template, onBack }: { template: Template; onBac
 
       <div className="form-group">
         <h2>
-          <Mail size={17} /> Email
+          <Mail size={17} /> Email {!has("contract.email") && <InDev />}
         </h2>
+        <fieldset disabled={!has("contract.email")} className="contents">
         {field("subject", "Subject", subject, setSubject)}
         <label className="field">
           Message (optional)
           <textarea rows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Hi, please review and sign this document." />
         </label>
+        </fieldset>
       </div>
 
       {approval && (
@@ -222,8 +227,8 @@ export function NewDocContract({ template, onBack }: { template: Template; onBac
           <ArrowLeft /> Back
         </Button>
         <div className="flex-1" />
-        <Button variant="outline" onClick={() => void create("draft")} disabled={Boolean(busy)}>
-          {busy === "draft" ? <LoaderCircle className="animate-spin" /> : <FilePenLine />} Review &amp; edit document
+        <Button variant="outline" onClick={() => void create("draft")} disabled={Boolean(busy) || !has("contract.review_edit")}>
+          {busy === "draft" ? <LoaderCircle className="animate-spin" /> : <FilePenLine />} Review &amp; edit document {!has("contract.review_edit") && <InDev />}
         </Button>
         <Button onClick={() => void create("send")} disabled={Boolean(busy)}>
           {busy === "send" ? <LoaderCircle className="animate-spin" /> : approval ? <ShieldCheck /> : <Send />}

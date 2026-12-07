@@ -4,6 +4,7 @@ import { contractApi } from "./contracts";
 import { templateApi } from "./templates";
 import { libraryApi } from "./library";
 import { setModules } from "./modules";
+import { setFeaturesOff } from "./features";
 import { formApi } from "./forms";
 
 export type Role = "admin" | "manager" | "member";
@@ -23,6 +24,10 @@ export interface StaffUser {
   modules?: string[];
   /** May use Settings → Modules. */
   can_switch_modules?: boolean;
+  /** Editor / New contract features that are hidden ("In development"), see features.ts. */
+  features_off?: string[];
+  /** Admins and Managers; Members when the "Members can edit templates" switch is on. */
+  can_manage_templates?: boolean;
   /** Gets an email when someone signs, declines or suggests an edit. */
   notify_emails?: boolean;
 }
@@ -38,6 +43,7 @@ let enterUntil = 0;
 function setSignedOut() {
   user = null;
   setModules(undefined);
+  setFeaturesOff(undefined);
   status = "signed-out";
   contractApi.reset();
   templateApi.reset();
@@ -59,6 +65,7 @@ function load(): Promise<void> {
     .then((u) => {
       user = u;
       setModules(u.modules);
+      setFeaturesOff(u.features_off);
       status = "signed-in";
     })
     .catch((e: unknown) => {
@@ -97,7 +104,7 @@ export const authApi = {
   role: (): Role | null => user?.role ?? null,
   /** Admins and Managers: team page, templates, all contracts. */
   canManageTeam: () => user?.role === "admin" || user?.role === "manager",
-  canManageTemplates: () => user?.role === "admin" || user?.role === "manager",
+  canManageTemplates: () => user?.can_manage_templates ?? (user?.role === "admin" || user?.role === "manager"),
   isAdmin: () => user?.role === "admin",
   canSwitchModules: () => user?.can_switch_modules === true,
   /** Someone switched a module on or off: ask again what this person may see. */
@@ -108,6 +115,7 @@ export const authApi = {
       if (status !== "signed-in" || u.id !== user?.id) return;
       user = u;
       setModules(u.modules);
+      setFeaturesOff(u.features_off);
       changed();
     } catch {
       /* keep what we have; the next reconnect or page load asks again */
@@ -127,6 +135,7 @@ export const authApi = {
     if (!password) throw new Error("Enter your password.");
     const signedIn = await http.post<StaffUser>("/api/auth/login", { email: email.trim(), password });
     setModules(signedIn.modules);
+    setFeaturesOff(signedIn.features_off);
     contractApi.reset();
     templateApi.reset();
     libraryApi.reset();
@@ -177,6 +186,7 @@ export const authApi = {
   async resetPassword(token: string, password: string) {
     user = await http.post<StaffUser>(`/api/auth/reset/${encodeURIComponent(token)}`, { password });
     setModules(user.modules);
+    setFeaturesOff(user.features_off);
     status = "signed-in";
     contractApi.reset();
     templateApi.reset();
@@ -192,6 +202,7 @@ export const authApi = {
   async acceptInvite(token: string, name: string, password: string) {
     user = await http.post<StaffUser>(`/api/auth/invite/${encodeURIComponent(token)}/accept`, { name, password });
     setModules(user.modules);
+    setFeaturesOff(user.features_off);
     status = "signed-in";
     contractApi.reset();
     templateApi.reset();

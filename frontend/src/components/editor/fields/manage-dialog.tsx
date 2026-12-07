@@ -7,17 +7,22 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { hasFeature } from "@/api/features";
+import { InDev } from "@/components/workspace/feature-switches";
 import { DEFAULT_WORKFLOW, type Role, type RoleAssign, type Workflow } from "./fields";
 
-function Toggle({ title, text, checked, onChange, children }: { title: string; text: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode }) {
+function Toggle({ title, text, checked, onChange, children, feature }: { title: string; text: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode; feature?: string }) {
+  const dev = feature ? !hasFeature(feature) : false; // hidden by the Features switches: greyed out, "In development"
   return (
-    <div className="mg-row">
+    <div className={`mg-row ${dev ? "soon" : ""}`}>
       <div className="min-w-0 flex-1">
-        <p className="mg-title">{title}</p>
+        <p className="mg-title">
+          {title} {dev && <InDev />}
+        </p>
         <p className="mg-text">{text}</p>
-        {checked && children}
+        {checked && !dev && children}
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} aria-label={title} />
+      <Switch checked={checked} disabled={dev} onCheckedChange={onChange} aria-label={title} />
     </div>
   );
 }
@@ -100,8 +105,8 @@ export function ManageDialog({
           </ol>
           <p className="doc-panel-hint">Add, rename or recolour roles in the Roles panel.</p>
 
-          <Toggle title="Set signing order" text="Customize the order in which your recipients will sign this document." checked={wf.signingOrder} onChange={(v) => set({ signingOrder: v })} />
-          <Toggle title="Approval required" text="Require document to be approved before it can be sent to recipients." checked={wf.approvalRequired} onChange={(v) => set({ approvalRequired: v })}>
+          <Toggle feature="manage.signing_order" title="Set signing order" text="Customize the order in which your recipients will sign this document." checked={wf.signingOrder} onChange={(v) => set({ signingOrder: v })} />
+          <Toggle feature="manage.approval" title="Approval required" text="Require document to be approved before it can be sent to recipients." checked={wf.approvalRequired} onChange={(v) => set({ approvalRequired: v })}>
             <label className="mg-sub">
               Approvers (staff emails, comma separated — empty = any Admin or Manager)
               <input
@@ -112,7 +117,7 @@ export function ManageDialog({
               />
             </label>
           </Toggle>
-          <Toggle title="Redirect after completion" text="Redirect recipients to a specific URL after they complete the document." checked={wf.redirectUrl !== ""} onChange={(v) => set({ redirectUrl: v ? "https://" : "" })}>
+          <Toggle feature="manage.redirect" title="Redirect after completion" text="Redirect recipients to a specific URL after they complete the document." checked={wf.redirectUrl !== ""} onChange={(v) => set({ redirectUrl: v ? "https://" : "" })}>
             <label className="mg-sub">
               Link
               <input type="text" value={wf.redirectUrl} placeholder="https://…" onChange={(e) => set({ redirectUrl: e.target.value.trim() })} />
@@ -121,12 +126,12 @@ export function ManageDialog({
           </Toggle>
 
           <p className="doc-panel-section">Recipient permissions</p>
-          <Toggle title="Document forwarding" text="Allows you to forward this document to another recipient. They will be added as a CC." checked={wf.documentForwarding} onChange={(v) => set({ documentForwarding: v })} />
-          <Toggle title="Signature forwarding" text="Allows your recipients to forward this document to others for signing." checked={wf.signatureForwarding} onChange={(v) => set({ signatureForwarding: v })} />
-          <Toggle title="Suggest edits" text="Allows recipients to suggest edits to document." checked={wf.suggestEdits} onChange={(v) => set({ suggestEdits: v, resolveSuggestedEdits: v ? wf.resolveSuggestedEdits : false })} />
-          <Toggle title="Resolve suggested edits" text="Allows recipients to resolve suggested edits in the document." checked={wf.resolveSuggestedEdits} onChange={(v) => set({ resolveSuggestedEdits: v, suggestEdits: v || wf.suggestEdits })} />
-          <Toggle title="Download" text="Allows recipients to download this document." checked={wf.download} onChange={(v) => set({ download: v })} />
-          <Toggle title="Attach a PDF to email" text="When a document is completed, its recipients will get an automated email with an attached PDF copy of the document." checked={wf.attachPdf} onChange={(v) => set({ attachPdf: v })} />
+          <Toggle feature="manage.permissions" title="Document forwarding" text="Allows you to forward this document to another recipient. They will be added as a CC." checked={wf.documentForwarding} onChange={(v) => set({ documentForwarding: v })} />
+          <Toggle feature="manage.permissions" title="Signature forwarding" text="Allows your recipients to forward this document to others for signing." checked={wf.signatureForwarding} onChange={(v) => set({ signatureForwarding: v })} />
+          <Toggle feature="manage.permissions" title="Suggest edits" text="Allows recipients to suggest edits to document." checked={wf.suggestEdits} onChange={(v) => set({ suggestEdits: v, resolveSuggestedEdits: v ? wf.resolveSuggestedEdits : false })} />
+          <Toggle feature="manage.permissions" title="Resolve suggested edits" text="Allows recipients to resolve suggested edits in the document." checked={wf.resolveSuggestedEdits} onChange={(v) => set({ resolveSuggestedEdits: v, suggestEdits: v || wf.suggestEdits })} />
+          <Toggle feature="manage.permissions" title="Download" text="Allows recipients to download this document." checked={wf.download} onChange={(v) => set({ download: v })} />
+          <Toggle feature="manage.permissions" title="Attach a PDF to email" text="When a document is completed, its recipients will get an automated email with an attached PDF copy of the document." checked={wf.attachPdf} onChange={(v) => set({ attachPdf: v })} />
           {!wf.attachPdf && <p className="doc-panel-hint">Recipients then get a link to the signed copy instead — everyone must always receive it.</p>}
         </fieldset>
       </DialogContent>

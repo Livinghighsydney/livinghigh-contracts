@@ -2214,3 +2214,10 @@
 .docv [data-resize-handle] {
   display: none !important;
 }
+
+/* Features hidden by the switches (api/features.ts): greyed out, "In development" */
+.soon-badge.in-dev { margin-left: 6px; font-size: 9px; padding: 3px 6px; vertical-align: middle; }
+.doc-block-tile .soon-badge.in-dev { display: block; margin: 3px 0 0; width: fit-content; }
+.doc-rail-btn.soon, .doc-manage.soon, .doc-preview.soon, .mg-row.soon { opacity: 0.45; cursor: not-allowed; }
+.doc-rail-btn.soon:hover, .doc-manage.soon:hover { background: transparent; border-color: var(--border); }
+.doc-block-tile:disabled { cursor: not-allowed; }

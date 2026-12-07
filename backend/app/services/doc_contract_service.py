@@ -412,7 +412,7 @@ def can_approve(contract: Contract, user: User) -> bool:
     approvers = [a.lower() for a in workflow(contract).get("approvers") or []]
     if approvers:
         return user.email.lower() in approvers
-    return auth_service.can_manage_templates(user)  # Admins and Managers
+    return auth_service.can_manage_team(user)  # Admins and Managers (not Members, even when they may edit templates)
 
 
 async def request_approval(contract: Contract, actor: User, *, send_after: bool = False, subject: str | None = None,

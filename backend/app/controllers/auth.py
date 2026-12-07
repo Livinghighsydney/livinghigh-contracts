@@ -2,7 +2,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from pydantic import BaseModel, EmailStr, Field
 
 from app.deps import COOKIE, clear_session_cookie, current_user, set_session_cookie
-from app import modules
+from app import features, modules
 from app.models.user import User
 from app.services import auth_service
 from app.services.auth_service import ROLE_LABEL
@@ -13,7 +13,7 @@ router = APIRouter()
 
 def _me(user: User) -> dict:
     """The signed-in person + which modules are switched on (the rest show "Coming soon")."""
-    return {**auth_service.user_dict(user), "modules": modules.enabled(), "can_switch_modules": user.can_switch_modules,
+    return {**auth_service.user_dict(user), "modules": modules.enabled(), "features_off": features.off(), "can_manage_templates": auth_service.can_manage_templates(user), "can_switch_modules": user.can_switch_modules,
             "notify_emails": user.notify_emails}
 
 

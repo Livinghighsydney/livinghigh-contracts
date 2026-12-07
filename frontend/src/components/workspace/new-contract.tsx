@@ -40,6 +40,8 @@ import { toast } from "sonner";
 import { NewDocContract } from "./new-doc-contract";
 import { TemplatePicker } from "./template-picker";
 import { hasModule } from "@/api/modules";
+import { useFeature } from "@/api/features";
+import { FeaturesButton, InDev } from "./feature-switches";
 type Details = Omit<
   Contract,
   | "id" | "status" | "template_key" | "created_by" | "created_at" | "updated_at" | "engine" | "reference" | "completed_at" | "recipients"
@@ -59,6 +61,7 @@ const initial: Details = {
 };
 export function NewContract({ duplicateId }: { duplicateId?: string }) {
   useResourceVersion();
+  const has = useFeature();
   const navigate = useNavigate();
   const original = duplicateId ? contractApi.get(duplicateId) : undefined;
   const [step, setStep] = useState(original ? 2 : 1);
@@ -356,6 +359,9 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
   return (
     <main className="page">
       <UnsavedWarning dirty={!saved && (Boolean(key) || Boolean(details.tenant_name))} />
+      <div className="flex justify-end -mb-2">
+        <FeaturesButton first={["New contract"]} />
+      </div>
       <PageHeader
         title={original ? "Duplicate contract" : "New contract"}
         eyebrow="A new beginning"
@@ -447,8 +453,8 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
                 </div>
               ))}
             {own && (
-              <Button variant="outline" size="sm" className="mt-4" onClick={() => setMoreTenants([...moreTenants, { name: "", email: "" }])}>
-                <Plus /> Add another tenant
+              <Button variant="outline" size="sm" className="mt-4" disabled={!has("contract.more_tenants")} onClick={() => setMoreTenants([...moreTenants, { name: "", email: "" }])}>
+                <Plus /> Add another tenant {!has("contract.more_tenants") && <InDev />}
               </Button>
             )}
             {own && errors["tenant_0_email"] && <p className="field-error mt-2">{errors["tenant_0_email"]}</p>}
@@ -480,8 +486,8 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
                   </div>
                 </div>
               ))}
-              <Button variant="outline" size="sm" onClick={() => setViewers([...viewers, { name: "", email: "" }])}>
-                <Plus /> Add viewer
+              <Button variant="outline" size="sm" disabled={!has("contract.cc")} onClick={() => setViewers([...viewers, { name: "", email: "" }])}>
+                <Plus /> Add viewer {!has("contract.cc") && <InDev />}
               </Button>
             </div>
           )}
@@ -529,14 +535,15 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
               </div>
             )}
             <div className="summary-band">
-              <h2 className="section-title mb-5">Email to your tenant</h2>
+              <h2 className="section-title mb-5">Email to your tenant {!has("contract.email") && <InDev />}</h2>
               <label className="field mb-4">
                 Subject <small>Optional</small>
-                <input value={subject} onChange={(e) => setSubject(e.target.value)} />
+                <input value={subject} disabled={!has("contract.email")} onChange={(e) => setSubject(e.target.value)} />
               </label>
               <label className="field">
                 Personal message <small>Optional</small>
                 <textarea
+                  disabled={!has("contract.email")}
                   rows={4}
                   placeholder="Hi Sophie, here’s your agreement. We’re looking forward to welcoming you."
                   value={message}
@@ -561,8 +568,8 @@ export function NewContract({ duplicateId }: { duplicateId?: string }) {
                 </div>
               )}
               {own && iAmOperator && (
-                <Button disabled={busy} onClick={() => void submit("sent", true)} className="h-auto min-h-10">
-                  {busy ? <LoaderCircle className="animate-spin" /> : <PenLine />}Send &amp; fill in / sign now
+                <Button disabled={busy || !has("contract.sign_now")} onClick={() => void submit("sent", true)} className="h-auto min-h-10">
+                  {busy ? <LoaderCircle className="animate-spin" /> : <PenLine />}Send &amp; fill in / sign now {!has("contract.sign_now") && <InDev />}
                 </Button>
               )}
               <Button

@@ -41,6 +41,8 @@ import {
   GripVertical,
 } from "lucide-react";
 import { PAGE_MM, type PageSettings } from "@/api/documents";
+import { useFeature } from "@/api/features";
+import { InDev } from "@/components/workspace/feature-switches";
 
 /** Width of the text area in px. */
 function textWidth(page: PageSettings) {
@@ -74,7 +76,7 @@ export const PANELS: { id: PanelId; label: string; icon: typeof CirclePlus }[] =
   { id: "pricing", label: "Pricing", icon: CircleDollarSign },
 ];
 
-export function SideRail({ open, onOpen, hide = [] }: { open: PanelId | null; onOpen: (id: PanelId | null) => void; hide?: PanelId[] }) {
+export function SideRail({ open, onOpen, hide = [], soon = [] }: { open: PanelId | null; onOpen: (id: PanelId | null) => void; hide?: PanelId[]; soon?: PanelId[] }) {
   return (
     <nav className="doc-rail" aria-label="Editor panels">
       {PANELS.filter((p) => !hide.includes(p.id)).map((p, i) => (
@@ -82,10 +84,11 @@ export function SideRail({ open, onOpen, hide = [] }: { open: PanelId | null; on
           {(i === 6 || i === 9) && <span className="doc-rail-sep" aria-hidden />}
           <button
             type="button"
-            className={`doc-rail-btn ${open === p.id ? "active" : ""}`}
+            className={`doc-rail-btn ${open === p.id ? "active" : ""} ${soon.includes(p.id) ? "soon" : ""}`}
+            disabled={soon.includes(p.id)}
             onClick={() => onOpen(open === p.id ? null : p.id)}
-            aria-label={p.label}
-            title={p.label}
+            aria-label={soon.includes(p.id) ? `${p.label} (in development)` : p.label}
+            title={soon.includes(p.id) ? `${p.label} — in development` : p.label}
             aria-pressed={open === p.id}
           >
             <p.icon size={19} />
@@ -225,6 +228,7 @@ const BLOCKS: { id: string; label: string; icon: typeof Type; json: (roles: Role
 ];
 
 function BlocksPanel({ editor, readOnly, templateId, roles, width }: { editor: Editor; readOnly: boolean; templateId: string; roles: Role[]; width: number }) {
+  const has = useFeature();
   const layout = useEditorState({ editor, selector: ({ editor: e }) => (columnsAt(e)?.node.attrs["layout"] as string | undefined) ?? null });
   return (
     <>
@@ -245,7 +249,8 @@ function BlocksPanel({ editor, readOnly, templateId, roles, width }: { editor: E
       <div className="doc-block-grid">
         {BLOCKS.map((b) => {
           const isImage = b.id === "image";
-          const off = readOnly;
+          const dev = !has(`block.${b.id}`);
+          const off = readOnly || dev;
           return (
             <button
               key={b.id}
@@ -253,13 +258,16 @@ function BlocksPanel({ editor, readOnly, templateId, roles, width }: { editor: E
               className="doc-block-tile"
               disabled={off}
               draggable={!off}
-              title={isImage ? "Drag onto the page to place it exactly, or click to choose a picture" : `${b.label} — drag onto the page or click`}
+              title={dev ? `${b.label} — in development` : isImage ? "Drag onto the page to place it exactly, or click to choose a picture" : `${b.label} — drag onto the page or click`}
               onClick={() => (isImage ? pickImage(editor, templateId) : insertBlocks(editor, b.json(roles, width)))}
               onDragStart={(e) => startBlockDrag(e, editor, b.id, b.json(roles, width))}
               onDragEnd={() => endBlockDrag(editor)}
             >
               {!off && <GripVertical size={12} className="grip" aria-hidden />}
-              <span>{b.label}</span>
+              <span>
+                {b.label}
+                {dev && <InDev />}
+              </span>
               <b.icon size={17} aria-hidden />
             </button>
           );

@@ -15,7 +15,9 @@ import { authApi } from "@/api/auth";
 import { useResourceVersion } from "@/api/store";
 import { documentExtensions, toBlocks } from "./extensions";
 import { EditorToolbar } from "./toolbar";
-import { SidePanel, SideRail, type PanelId } from "./side-panel";
+import { PANELS, SidePanel, SideRail, type PanelId } from "./side-panel";
+import { useFeature } from "@/api/features";
+import { FeaturesButton, InDev } from "@/components/workspace/feature-switches";
 import { BLOCK_MIME, BlockControls } from "./block-controls";
 import { FieldLayer } from "./fields/field-layer";
 import { IMAGE_TYPES, addImage } from "./images";
@@ -103,7 +105,12 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
   const [field, setField] = useState<string | null>(null);
   // "Preview as [role]": what that person sees on the signing page (own fields active, others greyed out).
   const [preview, setPreview] = useState<string | null>(null);
-  const [manage, setManage] = useState(false);
+  const [manage, setManageRaw] = useState(false);
+  // Features hidden by the switches (api/features.ts) show greyed out as "In development".
+  const has = useFeature();
+  const soonPanels = PANELS.map((p) => p.id).filter((id) => !has(`panel.${id}`));
+  const shownPanel = panel && !soonPanels.includes(panel) ? panel : null;
+  const setManage = (v: boolean) => setManageRaw(v && has("editor.manage"));
   // Selecting a field opens its settings (PandaDoc does the same).
   const selectField = useCallback((id: string | null) => {
     setField(id);
@@ -351,7 +358,7 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
           </span>
         )}
         {!isContent && !isContract && !lookOnly && (
-        <button type="button" className="doc-manage" onClick={() => setManage(true)} title="Manage roles and settings">
+        <button type="button" className={`doc-manage ${has("editor.manage") ? "" : "soon"}`} disabled={!has("editor.manage")} onClick={() => setManage(true)} title={has("editor.manage") ? "Manage roles and settings" : "Manage roles and settings — in development"}>
           <span className="doc-avatars">
             {[...(page.roles ?? [])]
               .sort((a, b) => a.order - b.order)
@@ -363,11 +370,13 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
               ))}
           </span>
           <Settings2 size={14} /> Manage
+          {!has("editor.manage") && <InDev />}
         </button>
         )}
-        <label className={`doc-preview ${preview ? "on" : ""}`} title="See the document as one person will see it when signing">
+        {!lookOnly && <FeaturesButton first={isContract ? ["New contract", "Editor panels", "Blocks"] : ["Editor panels", "Blocks", "Editor", "Manage settings"]} />}
+        <label className={`doc-preview ${preview ? "on" : ""} ${has("editor.preview") || lookOnly ? "" : "soon"}`} title={has("editor.preview") || lookOnly ? "See the document as one person will see it when signing" : "Preview as a signer — in development"}>
           <Eye size={15} />
-          <select value={preview ?? ""} onChange={(e) => setPreview(e.target.value || null)} aria-label="Preview as">
+          <select disabled={!has("editor.preview") && !lookOnly} value={preview ?? ""} onChange={(e) => setPreview(e.target.value || null)} aria-label="Preview as">
             <option value="">{lookOnly ? "Whole document" : "Editing"}</option>
             {(page.roles ?? [])
               .filter((r) => r.kind !== "viewer")
@@ -467,7 +476,7 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
                 {pageCount} page{pageCount === 1 ? "" : "s"}
               </span>
               {editor && (
-                <PageAddMenu editor={editor} where="top" templateId={assetOwner} name={name} roles={page.roles ?? []} contentWidth={contentW} onAttachments={() => setPanel("attachments")} disabled={!canEdit || !!preview || isContent} />
+                <PageAddMenu editor={editor} where="top" templateId={assetOwner} name={name} roles={page.roles ?? []} contentWidth={contentW} onAttachments={() => setPanel("attachments")} disabled={!canEdit || !!preview || isContent || !has("editor.add_pages")} />
               )}
             </div>
             <div
@@ -495,13 +504,13 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
               {editor && <PageFlowMarkers editor={editor} sheetRef={sheetRef} contentHeight={pageH - (page.margins.top + page.margins.bottom) * MM} padTop={page.margins.top * MM} />}
             </div>
             {editor && (
-              <PageAddMenu editor={editor} where="bottom" templateId={assetOwner} name={name} roles={page.roles ?? []} contentWidth={contentW} onAttachments={() => setPanel("attachments")} disabled={!canEdit || !!preview || isContent} />
+              <PageAddMenu editor={editor} where="bottom" templateId={assetOwner} name={name} roles={page.roles ?? []} contentWidth={contentW} onAttachments={() => setPanel("attachments")} disabled={!canEdit || !!preview || isContent || !has("editor.add_pages")} />
             )}
           </div>
         </div>
-        {editor && panel && !lookOnly && (
+        {editor && shownPanel && !lookOnly && (
           <SidePanel
-            id={panel}
+            id={shownPanel}
             editor={editor}
             page={page}
             readOnly={!canEdit}
@@ -516,7 +525,7 @@ function EditorScreen({ initial, kind }: { initial: TemplateDocument; kind: Edit
             onManage={() => setManage(true)}
           />
         )}
-        {!lookOnly && <SideRail open={panel} onOpen={setPanel} hide={isContent ? ["workflow", "attachments", "automations", "pricing", "library"] : isContract ? ["workflow", "attachments", "automations", "pricing"] : []} />}
+        {!lookOnly && <SideRail open={shownPanel} onOpen={setPanel} soon={soonPanels} hide={isContent ? ["workflow", "attachments", "automations", "pricing", "library"] : isContract ? ["workflow", "attachments", "automations", "pricing"] : []} />}
       </div>
       <ManageDialog
         open={manage}

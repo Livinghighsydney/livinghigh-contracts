@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { http } from "@/api/http";
+import { useFeature } from "@/api/features";
+import { InDev } from "@/components/workspace/feature-switches";
 import { attachmentApi, documentApi } from "@/api/documents";
 import { toBlocks } from "./extensions";
 import { newFieldId, type DocField, type Role } from "./fields/fields";
@@ -220,6 +222,7 @@ export function PageAddMenu({
 }) {
   const [library, setLibrary] = useState(false);
   const [busy, setBusy] = useState(false);
+  const has = useFeature();
   const fileIn = useRef<HTMLInputElement>(null);
   const attIn = useRef<HTMLInputElement>(null);
   if (disabled) return <div className={`pam pam-${where}`} />;
@@ -266,22 +269,22 @@ export function PageAddMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="center" className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
           {where === "top" && (
-            <DropdownMenuItem onClick={() => addPages(editor, "top", [coverPage(name, roles)])}>
-              <LayoutTemplate /> Cover page
+            <DropdownMenuItem disabled={!has("editor.cover_page")} onClick={() => addPages(editor, "top", [coverPage(name, roles)])}>
+              <LayoutTemplate /> Cover page {!has("editor.cover_page") && <InDev />}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onClick={() => addPages(editor, where, [[section(para())]])}>
             <FileText /> Blank page
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setLibrary(true)}>
-            <Shapes /> Content Library
+          <DropdownMenuItem disabled={!has("panel.library")} onClick={() => setLibrary(true)}>
+            <Shapes /> Content Library {!has("panel.library") && <InDev />}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => fileIn.current?.click()}>
-            <FileUp /> Upload file
+          <DropdownMenuItem disabled={!has("editor.upload_pages")} onClick={() => fileIn.current?.click()}>
+            <FileUp /> Upload file {!has("editor.upload_pages") && <InDev />}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => attIn.current?.click()}>
-            <Paperclip /> Add attachment
+          <DropdownMenuItem disabled={!has("panel.attachments")} onClick={() => attIn.current?.click()}>
+            <Paperclip /> Add attachment {!has("panel.attachments") && <InDev />}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled title="Canva needs a Canva account connection — not set up">

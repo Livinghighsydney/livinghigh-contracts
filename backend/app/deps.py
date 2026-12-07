@@ -38,7 +38,7 @@ async def team_manager(user: User = Depends(current_user)) -> User:
 
 async def template_manager(user: User = Depends(current_user)) -> User:
     if not auth_service.can_manage_templates(user):
-        raise HTTPException(status_code=403, detail="Only Admins and Managers can change templates.")
+        raise HTTPException(status_code=403, detail="You can’t change templates.")
     return user
 
 

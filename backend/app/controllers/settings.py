@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from app import modules
+from app import features, modules
 from app.deps import admin_only, current_user, module_switcher
 from app.models.user import Role, User
 from app.config import settings
@@ -74,3 +74,23 @@ async def switch_module(module: str, body: ModuleSwitch, user: User = Depends(mo
     await modules.switch(module, body.on, by=user.email)
     live.modules_changed()
     return modules.switches()
+
+
+class FeaturesOff(BaseModel):
+    off: list[str] = Field(default_factory=list, max_length=200)
+
+
+@router.get("/features")
+async def get_features(user: User = Depends(module_switcher)):
+    return {"off": features.off()}
+
+
+@router.put("/features")
+async def set_features(body: FeaturesOff, user: User = Depends(module_switcher)):
+    """Hide or show features in the editor and New contract for everyone, straight away."""
+    unknown = [k for k in body.off if k not in features.KEYS]
+    if unknown:
+        raise HTTPException(status_code=400, detail="Unknown feature")
+    off = await features.set_off(body.off, by=user.email)
+    live.modules_changed()
+    return {"off": off}

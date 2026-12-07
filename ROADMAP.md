@@ -4,7 +4,7 @@ The single list of what is built and what is left. **Tick items here when they a
 
 Legend: `[x]` done · `[ ]` to do · `[~]` partly done · **(ask)** = confirm with the user before building
 
-Last updated: 2026-12-03
+Last updated: 2026-12-07
 
 ---
 
@@ -65,6 +65,13 @@ These parts **work and were tested locally, but are hidden** until the user asks
 | `own_signing` | Living High signing | Replaces Documenso for **new** contracts: signing page, email code, operator/tenants/viewers, ID + photo uploads, certificate, audit log, sealed PDF, verify page; "switch template to our signing"; duplicating PDF templates. While off, uploaded PDFs and new contracts go through Documenso as before | `SEAL_P12_BASE64` + `SEAL_P12_PASSWORD` on Railway (else PDFs aren't sealed) |
 | `editor_sending` | Send editor documents | New contract from a document template: person per role, CC, variables, draft editing, approval, sending, signing on the document, reminders, forwarding, suggested edits, Chromium PDF | `new_contract` + `editor` + `own_signing` |
 | `forms` | Forms | Templates → Forms: make a public link from a document template; whoever opens it confirms a code and signs their own copy | the other four |
+
+### Feature switches inside the editor and New contract **(user decision 2026-12-07)**
+- [x] Finer switches for single panels, blocks, Manage settings and New contract buttons, so the team gets basic editing + sending while advanced parts show greyed out as **"In development"** (2026-12-07, dev; live pending)
+- **How:** editor top bar or New contract → **Features** (only accounts with `can_switch_modules`). **Basic only** / **Show everything** presets, "Hide all / Show all" per group. Changes apply to everyone at once.
+- Also **"Members can edit templates"** (off by default; on in "Basic only"). Members still can't approve.
+- Default = everything shown, so live doesn't change until a switch is used. Saved in `app_settings` row `features_off`.
+- Where: `backend/app/features.py` + `/api/settings/features` · `frontend/src/api/features.ts` (keep keys in sync) · `components/workspace/feature-switches.tsx` · tests `backend/tests/test_features.py`. Hidden features are only greyed out in the app; the API doesn't block them (except member template editing).
 
 **Always visible:** the whole Templates page with everything migrated from PandaDoc — document templates + folders, content library, archived (open view-only; folders, move, rename, archive work), Forms / Email templates / Shared with me (empty in PandaDoc; its 3 forms were unused sample drafts).
 **Not affected by the switches:** links already sent to signers, the verify page, Documenso contracts (code stays until the last open one finishes — 2 open in production on 2026-12-03).
